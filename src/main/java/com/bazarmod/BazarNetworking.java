@@ -28,7 +28,7 @@ public class BazarNetworking {
         return list;
     }
 
-    // S2C: Start showdown on client
+    // S2C: Start showdown on client (Multi-Round + Duo + Street Rule Modifiers + Player State)
     public record StartShowdownPayload(
             UUID showdownId,
             int mobEntityId,
@@ -38,7 +38,17 @@ public class BazarNetworking {
             List<String> mobDissLines,
             List<String> promptWords,
             int durationSec,
-            boolean isHelper,
+            int roundNumber,
+            int maxRounds,
+            float supportGauge,
+            boolean isDuo,
+            String partnerName,
+            boolean isMyTurn,
+            String ruleId,
+            String ruleTitle,
+            String tabooWord,
+            String playerStateTag,
+            String playerStateLabel,
             int mobCurrentWins,
             int mobRequiredWins,
             String playerRank,
@@ -55,7 +65,17 @@ public class BazarNetworking {
                     writeStringList(buf, payload.mobDissLines);
                     writeStringList(buf, payload.promptWords);
                     buf.writeVarInt(payload.durationSec);
-                    buf.writeBoolean(payload.isHelper);
+                    buf.writeVarInt(payload.roundNumber);
+                    buf.writeVarInt(payload.maxRounds);
+                    buf.writeFloat(payload.supportGauge);
+                    buf.writeBoolean(payload.isDuo);
+                    buf.writeString(payload.partnerName);
+                    buf.writeBoolean(payload.isMyTurn);
+                    buf.writeString(payload.ruleId);
+                    buf.writeString(payload.ruleTitle);
+                    buf.writeString(payload.tabooWord);
+                    buf.writeString(payload.playerStateTag);
+                    buf.writeString(payload.playerStateLabel);
                     buf.writeVarInt(payload.mobCurrentWins);
                     buf.writeVarInt(payload.mobRequiredWins);
                     buf.writeString(payload.playerRank);
@@ -70,11 +90,115 @@ public class BazarNetworking {
                         readStringList(buf),
                         readStringList(buf),
                         buf.readVarInt(),
+                        buf.readVarInt(),
+                        buf.readVarInt(),
+                        buf.readFloat(),
                         buf.readBoolean(),
+                        buf.readString(),
+                        buf.readBoolean(),
+                        buf.readString(),
+                        buf.readString(),
+                        buf.readString(),
+                        buf.readString(),
+                        buf.readString(),
                         buf.readVarInt(),
                         buf.readVarInt(),
                         buf.readString(),
                         buf.readVarInt()
+                )
+        );
+
+        @Override
+        public Id<? extends CustomPayload> getId() {
+            return ID;
+        }
+    }
+
+    // S2C: Advance to Next Round with live AI-generated mob clapback, updated support scale, and new round modifier!
+    public record RoundUpdatePayload(
+            UUID showdownId,
+            int nextRound,
+            int maxRounds,
+            int lastRoundScore,
+            float newSupportGauge,
+            String lastSpeakerName,
+            String lastPlayerTranscript,
+            String roundJudgeComment,
+            String newMobNickname,
+            String newTierBadge,
+            List<String> nextMobDissLines,
+            List<String> nextPromptWords,
+            int durationSec,
+            boolean isMyTurn,
+            String ruleId,
+            String ruleTitle,
+            String tabooWord
+    ) implements CustomPayload {
+        public static final Id<RoundUpdatePayload> ID = new Id<>(Identifier.of(BazarMod.MOD_ID, "round_update"));
+        public static final PacketCodec<RegistryByteBuf, RoundUpdatePayload> CODEC = PacketCodec.ofStatic(
+                (buf, payload) -> {
+                    buf.writeUuid(payload.showdownId);
+                    buf.writeVarInt(payload.nextRound);
+                    buf.writeVarInt(payload.maxRounds);
+                    buf.writeVarInt(payload.lastRoundScore);
+                    buf.writeFloat(payload.newSupportGauge);
+                    buf.writeString(payload.lastSpeakerName);
+                    buf.writeString(payload.lastPlayerTranscript);
+                    buf.writeString(payload.roundJudgeComment);
+                    buf.writeString(payload.newMobNickname);
+                    buf.writeString(payload.newTierBadge);
+                    writeStringList(buf, payload.nextMobDissLines);
+                    writeStringList(buf, payload.nextPromptWords);
+                    buf.writeVarInt(payload.durationSec);
+                    buf.writeBoolean(payload.isMyTurn);
+                    buf.writeString(payload.ruleId);
+                    buf.writeString(payload.ruleTitle);
+                    buf.writeString(payload.tabooWord);
+                },
+                buf -> new RoundUpdatePayload(
+                        buf.readUuid(),
+                        buf.readVarInt(),
+                        buf.readVarInt(),
+                        buf.readVarInt(),
+                        buf.readFloat(),
+                        buf.readString(),
+                        buf.readString(),
+                        buf.readString(),
+                        buf.readString(),
+                        buf.readString(),
+                        readStringList(buf),
+                        readStringList(buf),
+                        buf.readVarInt(),
+                        buf.readBoolean(),
+                        buf.readString(),
+                        buf.readString(),
+                        buf.readString()
+                )
+        );
+
+        @Override
+        public Id<? extends CustomPayload> getId() {
+            return ID;
+        }
+    }
+
+    // S2C: Support gauge nudge (e.g., from a cigarette smoke break)
+    public record SupportNudgePayload(
+            UUID showdownId,
+            float newSupportGauge,
+            String bannerText
+    ) implements CustomPayload {
+        public static final Id<SupportNudgePayload> ID = new Id<>(Identifier.of(BazarMod.MOD_ID, "support_nudge"));
+        public static final PacketCodec<RegistryByteBuf, SupportNudgePayload> CODEC = PacketCodec.ofStatic(
+                (buf, payload) -> {
+                    buf.writeUuid(payload.showdownId);
+                    buf.writeFloat(payload.newSupportGauge);
+                    buf.writeString(payload.bannerText);
+                },
+                buf -> new SupportNudgePayload(
+                        buf.readUuid(),
+                        buf.readFloat(),
+                        buf.readString()
                 )
         );
 
@@ -110,10 +234,11 @@ public class BazarNetworking {
         }
     }
 
-    // S2C: Showdown result + detailed breakdown + progression update
+    // S2C: Final showdown result + detailed breakdown + progression update
     public record ShowdownResultPayload(
             boolean win,
             int score,
+            float finalSupportGauge,
             List<String> promptWords,
             List<String> usedWords,
             String playerTranscript,
@@ -133,6 +258,7 @@ public class BazarNetworking {
                 (buf, payload) -> {
                     buf.writeBoolean(payload.win);
                     buf.writeVarInt(payload.score);
+                    buf.writeFloat(payload.finalSupportGauge);
                     writeStringList(buf, payload.promptWords);
                     writeStringList(buf, payload.usedWords);
                     buf.writeString(payload.playerTranscript);
@@ -150,6 +276,7 @@ public class BazarNetworking {
                 buf -> new ShowdownResultPayload(
                         buf.readBoolean(),
                         buf.readVarInt(),
+                        buf.readFloat(),
                         readStringList(buf),
                         readStringList(buf),
                         buf.readString(),
@@ -220,7 +347,7 @@ public class BazarNetworking {
         }
     }
 
-        // C2S: Client sends typed chat text instead of microphone audio
+    // C2S: Client sends typed chat text instead of microphone audio
     public record SubmitTextPayload(UUID showdownId, String textResponse) implements CustomPayload {
         public static final Id<SubmitTextPayload> ID = new Id<>(Identifier.of(BazarMod.MOD_ID, "submit_text"));
         public static final PacketCodec<RegistryByteBuf, SubmitTextPayload> CODEC = PacketCodec.ofStatic(
@@ -232,6 +359,20 @@ public class BazarNetworking {
                         buf.readUuid(),
                         buf.readString(1000)
                 )
+        );
+
+        @Override
+        public Id<? extends CustomPayload> getId() {
+            return ID;
+        }
+    }
+
+    // C2S: Player takes a quick cigarette smoke break during battle ([X] key)
+    public record SmokeBreakPayload(UUID showdownId) implements CustomPayload {
+        public static final Id<SmokeBreakPayload> ID = new Id<>(Identifier.of(BazarMod.MOD_ID, "smoke_break"));
+        public static final PacketCodec<RegistryByteBuf, SmokeBreakPayload> CODEC = PacketCodec.ofStatic(
+                (buf, payload) -> buf.writeUuid(payload.showdownId),
+                buf -> new SmokeBreakPayload(buf.readUuid())
         );
 
         @Override
@@ -294,6 +435,8 @@ public class BazarNetworking {
 
     public static void registerPayloads() {
         PayloadTypeRegistry.playS2C().register(StartShowdownPayload.ID, StartShowdownPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(RoundUpdatePayload.ID, RoundUpdatePayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(SupportNudgePayload.ID, SupportNudgePayload.CODEC);
         PayloadTypeRegistry.playS2C().register(InviteFriendPayload.ID, InviteFriendPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(ShowdownResultPayload.ID, ShowdownResultPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(StopMusicPayload.ID, StopMusicPayload.CODEC);
@@ -301,6 +444,7 @@ public class BazarNetworking {
 
         PayloadTypeRegistry.playC2S().register(SubmitAudioPayload.ID, SubmitAudioPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(SubmitTextPayload.ID, SubmitTextPayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(SmokeBreakPayload.ID, SmokeBreakPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(JoinShowdownPayload.ID, JoinShowdownPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(SyncConfigPayload.ID, SyncConfigPayload.CODEC);
     }

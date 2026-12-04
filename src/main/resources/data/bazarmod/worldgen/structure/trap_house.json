@@ -1,0 +1,6 @@
+{
+  "type": "bazarmod:trap_house",
+  "biomes": "#bazarmod:has_bazar_spots",
+  "step": "surface_structures",
+  "spawn_overrides": {}
+}

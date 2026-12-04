@@ -23,15 +23,16 @@ import java.util.*;
 
 public class BazarModClient implements ClientModInitializer {
     private static KeyBinding joinBattleKey;
+    private static KeyBinding smokeBreakKey;
     private static KeyBinding openConfigKey;
     private static KeyBinding openHistoryKey;
     private static BattleMusicSoundInstance activeMusic;
 
     private enum BattlePhase {
         NONE,
-        VS_INTRO,      // Animated split-screen VS splash
-        MOB_ROUND,     // Mob's round: big cinematic subtitles at the bottom
-        PLAYER_ROUND,  // Player's round: clean row of neon word pills + pulsing mic line
+        VS_INTRO,
+        MOB_ROUND,
+        PLAYER_ROUND,
         EVALUATING,
         VERDICT
     }
@@ -46,6 +47,23 @@ public class BazarModClient implements ClientModInitializer {
     private static List<String> currentWords = List.of();
     private static int playerTurnDurationSec = 15;
 
+    // Multi-round, Duo, Street Rules & Player State
+    private static int currentRound = 1;
+    private static int maxRounds = 2;
+    private static boolean isDuo = false;
+    private static String partnerName = "";
+    private static boolean isMyTurn = true;
+    private static String interRoundJudgeNote = "";
+
+    private static String currentRuleId = "NORMAL";
+    private static String currentRuleTitle = "";
+    private static String currentTabooWord = "";
+    private static String playerStateTag = "NORMAL";
+    private static String playerStateLabel = "";
+
+    private static String nudgeBannerText = "";
+    private static long nudgeBannerExpireMs = 0L;
+
     private static int mobCurWins = 0;
     private static int mobReqWins = 3;
     private static String playerRank = "Новичок на районе";
@@ -55,16 +73,13 @@ public class BazarModClient implements ClientModInitializer {
     private static long phaseEndMs = 0L;
     private static boolean micRecordingStarted = false;
 
-    // Spectator Support Meter state (0.0 = 100% Mob, 0.5 = 50/50, 1.0 = 100% Player)
     private static float spectatorSupportBase = 0.50f;
     private static long lastSupportTickMs = 0L;
 
-    // Friend invite state
     private static UUID pendingInviteId = null;
     private static String pendingInviteText = "";
     private static long inviteExpireMs = 0L;
 
-    // Verdict banner state
     private static BazarNetworking.ShowdownResultPayload lastVerdict = null;
 
     public static boolean isBattleHudActive() {
@@ -80,6 +95,13 @@ public class BazarModClient implements ClientModInitializer {
                 "key.bazarmod.join_battle",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_G,
+                "category.bazarmod"
+        ));
+
+        smokeBreakKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.bazarmod.smoke_break",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_X,
                 "category.bazarmod"
         ));
 
@@ -117,22 +139,28 @@ public class BazarModClient implements ClientModInitializer {
                 }
             }
 
+            while (smokeBreakKey.wasPressed()) {
+                if ((phase == BattlePhase.MOB_ROUND || phase == BattlePhase.PLAYER_ROUND) && activeShowdownId != null) {
+                    ClientPlayNetworking.send(new BazarNetworking.SmokeBreakPayload(activeShowdownId));
+                }
+            }
+
             long now = System.currentTimeMillis();
 
-            // Transition 1: VS_INTRO -> MOB_ROUND
             if (phase == BattlePhase.VS_INTRO && now >= phaseEndMs) {
                 startMobRoundPhase();
             }
 
-            // Transition 2: MOB_ROUND -> PLAYER_ROUND
             if (phase == BattlePhase.MOB_ROUND && now >= phaseEndMs && !micRecordingStarted) {
                 startPlayerRoundPhase(client);
             }
         });
 
-                // Intercept chat messages during battle so players without a mic can type their diss in chat!
         ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
             if ((phase == BattlePhase.MOB_ROUND || phase == BattlePhase.PLAYER_ROUND) && activeShowdownId != null) {
+                if (!isMyTurn) {
+                    return true;
+                }
                 String trimmed = message == null ? "" : message.trim();
                 if (!trimmed.isEmpty()) {
                     MicrophoneRecorder.cancel();
@@ -143,13 +171,12 @@ public class BazarModClient implements ClientModInitializer {
                     MinecraftClient mc = MinecraftClient.getInstance();
                     stopBattleMusic(mc);
                     ClientPlayNetworking.send(new BazarNetworking.SubmitTextPayload(activeShowdownId, trimmed));
-                    return false; // consume chat message so it doesn't spam public chat
+                    return false;
                 }
             }
             return true;
         });
 
-        // Start showdown -> Launch Animated VS_INTRO
         ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.StartShowdownPayload.ID, (payload, context) -> {
             MinecraftClient client = context.client();
             client.execute(() -> {
@@ -163,6 +190,20 @@ public class BazarModClient implements ClientModInitializer {
                         : payload.mobDissLines();
                 currentWords = payload.promptWords();
                 playerTurnDurationSec = payload.durationSec();
+                currentRound = payload.roundNumber();
+                maxRounds = payload.maxRounds();
+                spectatorSupportBase = payload.supportGauge();
+                isDuo = payload.isDuo();
+                partnerName = payload.partnerName();
+                isMyTurn = payload.isMyTurn();
+                currentRuleId = payload.ruleId();
+                currentRuleTitle = payload.ruleTitle();
+                currentTabooWord = payload.tabooWord();
+                playerStateTag = payload.playerStateTag();
+                playerStateLabel = payload.playerStateLabel();
+                interRoundJudgeNote = "";
+                nudgeBannerText = "";
+
                 mobCurWins = payload.mobCurrentWins();
                 mobReqWins = payload.mobRequiredWins();
                 playerRank = payload.playerRank();
@@ -170,7 +211,6 @@ public class BazarModClient implements ClientModInitializer {
 
                 lastVerdict = null;
                 micRecordingStarted = false;
-                spectatorSupportBase = 0.48f;
                 lastSupportTickMs = System.currentTimeMillis();
 
                 startBattleMusic(client);
@@ -182,7 +222,46 @@ public class BazarModClient implements ClientModInitializer {
             });
         });
 
-        // Friend invite
+        ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.RoundUpdatePayload.ID, (payload, context) -> {
+            MinecraftClient client = context.client();
+            client.execute(() -> {
+                if (!payload.showdownId().equals(activeShowdownId)) return;
+
+                MicrophoneRecorder.cancel();
+                currentRound = payload.nextRound();
+                maxRounds = payload.maxRounds();
+                spectatorSupportBase = payload.newSupportGauge();
+                currentMobNickname = payload.newMobNickname();
+                currentTierBadge = payload.newTierBadge();
+                currentMobDissLines = payload.nextMobDissLines().isEmpty()
+                        ? List.of("Думаешь, вывез? Давай второй заход, фраер!")
+                        : payload.nextMobDissLines();
+                currentWords = payload.nextPromptWords();
+                playerTurnDurationSec = payload.durationSec();
+                isMyTurn = payload.isMyTurn();
+                currentRuleId = payload.ruleId();
+                currentRuleTitle = payload.ruleTitle();
+                currentTabooWord = payload.tabooWord();
+                interRoundJudgeNote = "⚖ Раунд " + (currentRound - 1) + " (" + payload.lastRoundScore() + "/100): " + payload.roundJudgeComment();
+
+                micRecordingStarted = false;
+                lastSupportTickMs = System.currentTimeMillis();
+
+                startBattleMusic(client);
+                startMobRoundPhase();
+            });
+        });
+
+        ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.SupportNudgePayload.ID, (payload, context) -> {
+            context.client().execute(() -> {
+                if (payload.showdownId().equals(activeShowdownId)) {
+                    spectatorSupportBase = payload.newSupportGauge();
+                    nudgeBannerText = payload.bannerText();
+                    nudgeBannerExpireMs = System.currentTimeMillis() + 3500L;
+                }
+            });
+        });
+
         ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.InviteFriendPayload.ID, (payload, context) -> {
             context.client().execute(() -> {
                 pendingInviteId = payload.showdownId();
@@ -191,7 +270,6 @@ public class BazarModClient implements ClientModInitializer {
             });
         });
 
-        // Verdict received -> Save to History & show post-battle breakdown card
         ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.ShowdownResultPayload.ID, (payload, context) -> {
             MinecraftClient client = context.client();
             client.execute(() -> {
@@ -202,7 +280,7 @@ public class BazarModClient implements ClientModInitializer {
                 playerXp = payload.totalXp();
                 mobCurWins = payload.mobWinsAfter();
                 mobReqWins = payload.mobWinsRequired();
-                spectatorSupportBase = payload.win() ? 0.92f : 0.08f;
+                spectatorSupportBase = payload.finalSupportGauge();
 
                 BattleHistoryManager.BattleRecord rec = new BattleHistoryManager.BattleRecord();
                 rec.mobName = currentMobNickname + " (" + currentMobName + ")";
@@ -225,13 +303,11 @@ public class BazarModClient implements ClientModInitializer {
             });
         });
 
-        // Stop music
         ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.StopMusicPayload.ID, (payload, context) -> {
             MinecraftClient client = context.client();
             client.execute(() -> stopBattleMusic(client));
         });
 
-        // Open screen via /bazar config or /bazar history
         ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.OpenScreenPayload.ID, (payload, context) -> {
             MinecraftClient client = context.client();
             client.execute(() -> {
@@ -248,7 +324,7 @@ public class BazarModClient implements ClientModInitializer {
 
     private static void startMobRoundPhase() {
         long now = System.currentTimeMillis();
-        long mobRoundMs = Math.max(7500L, currentMobDissLines.size() * 2700L);
+        long mobRoundMs = Math.max(7000L, currentMobDissLines.size() * 2600L);
         phase = BattlePhase.MOB_ROUND;
         phaseStartMs = now;
         phaseEndMs = now + mobRoundMs;
@@ -260,6 +336,10 @@ public class BazarModClient implements ClientModInitializer {
         phase = BattlePhase.PLAYER_ROUND;
         phaseStartMs = now;
         phaseEndMs = now + (playerTurnDurationSec * 1000L);
+
+        if (!isMyTurn) {
+            return;
+        }
 
         UUID sessionId = activeShowdownId;
         MicrophoneRecorder.recordAsync(playerTurnDurationSec, wavBytes -> {
@@ -312,7 +392,6 @@ public class BazarModClient implements ClientModInitializer {
             double totalMs = Math.max(1.0, (double) (phaseEndMs - phaseStartMs));
             double t = Math.max(0.0, Math.min(1.0, (now - phaseStartMs) / totalMs));
 
-            // Slide-in easing (0.0 -> 0.25) and smooth fade-out at end (0.85 -> 1.0)
             double slideProg = Math.min(1.0, t / 0.24);
             double easeOut = 1.0 - Math.pow(1.0 - slideProg, 3.0);
             double fadeOut = t > 0.85 ? Math.max(0.0, 1.0 - (t - 0.85) / 0.15) : 1.0;
@@ -324,24 +403,20 @@ public class BazarModClient implements ClientModInitializer {
             int leftEdge = (int) (-centerX * (1.0 - easeOut));
             int rightEdge = (int) (centerX + centerX * (1.0 - easeOut));
 
-            // Left navy half & Right crimson half sliding in from sides
             ctx.fill(leftEdge, 0, leftEdge + centerX, screenH, (alphaBg << 24) | 0x0B1938);
             ctx.fill(rightEdge, 0, rightEdge + centerX + 2, screenH, (alphaBg << 24) | 0x3B0B0B);
 
-            // Neon center divider appears once halves meet
             if (easeOut > 0.92) {
                 ctx.fill(centerX - 2, 0, centerX, screenH, (alphaSolid << 24) | 0x29B6F6);
                 ctx.fill(centerX, 0, centerX + 2, screenH, (alphaSolid << 24) | 0xFF5722);
             }
 
-            // White impact flash right when the panels slam together (t in 0.22..0.34)
             if (t >= 0.22 && t <= 0.34) {
                 double flashAlpha = (1.0 - (t - 0.22) / 0.12) * 0.45;
                 int fa = (int) (255 * flashAlpha);
                 ctx.fill(0, 0, screenW, screenH, (fa << 24) | 0xFFFFFF);
             }
 
-            // --- LEFT SIDE: PLAYER ---
             int leftCenterX = leftEdge + (screenW / 4);
             int boxSize = 56;
             int pBoxX = leftCenterX - boxSize / 2;
@@ -354,10 +429,11 @@ public class BazarModClient implements ClientModInitializer {
             }
 
             String playerName = client.player.getName().getString();
-            ctx.drawCenteredTextWithShadow(tr, Text.literal(playerName), leftCenterX, pBoxY + boxSize + 8, (alphaSolid << 24) | 0x4FC3F7);
-            ctx.drawCenteredTextWithShadow(tr, Text.literal("(" + playerRank + ")"), leftCenterX, pBoxY + boxSize + 20, (alphaSolid << 24) | 0xBBBBCC);
+            String teamLabel = isDuo ? (playerName + " + " + partnerName) : playerName;
+            ctx.drawCenteredTextWithShadow(tr, Text.literal(teamLabel), leftCenterX, pBoxY + boxSize + 8, (alphaSolid << 24) | 0x4FC3F7);
+            String subTeam = isDuo ? "🤝 ДУО-СТРЕЛКА (" + maxRounds + " раунда)" : "(" + playerRank + ")";
+            ctx.drawCenteredTextWithShadow(tr, Text.literal(subTeam), leftCenterX, pBoxY + boxSize + 20, (alphaSolid << 24) | 0xBBBBCC);
 
-            // --- RIGHT SIDE: MOB ---
             int rightCenterX = rightEdge + (screenW / 4);
             int mBoxY = centerY - 46;
             if (fadeOut > 0.5 && client.world != null && activeMobEntityId >= 0) {
@@ -370,7 +446,7 @@ public class BazarModClient implements ClientModInitializer {
             int textStartY = centerY + 24;
             ctx.drawCenteredTextWithShadow(tr, Text.literal(currentMobNickname), rightCenterX, textStartY, (alphaSolid << 24) | 0xFF9800);
             String vsCountLabel = currentMobNickname.equalsIgnoreCase(currentMobName)
-                    ? "(" + Math.min(mobCurWins + 1, mobReqWins) + "/" + mobReqWins + ")"
+                    ? "(" + Math.min(mobCurWins + 1, mobReqWins) + "/" + mobReqWins + " | " + maxRounds + " раунда)"
                     : "(" + currentMobName + " " + Math.min(mobCurWins + 1, mobReqWins) + "/" + mobReqWins + ")";
             ctx.drawCenteredTextWithShadow(tr,
                     Text.literal(vsCountLabel),
@@ -383,10 +459,8 @@ public class BazarModClient implements ClientModInitializer {
             ctx.drawBorder(badgeX, badgeY, badgeW, 13, (alphaSolid << 24) | 0x000000);
             ctx.drawCenteredTextWithShadow(tr, Text.literal(currentTierBadge), rightCenterX, badgeY + 3, (alphaSolid << 24) | 0xFFFFFF);
 
-            // --- CENTER: SLAMMING "VS" EMBLEM + 4 PROGRESS DOTS ---
             if (t >= 0.18) {
                 double vsProg = Math.min(1.0, (t - 0.18) / 0.16);
-                // Elastic slam from 5.2x down to 3.0x
                 float vsScale = (float) (3.0 + 2.2 * Math.pow(1.0 - vsProg, 2.0));
                 ctx.getMatrices().push();
                 ctx.getMatrices().scale(vsScale, vsScale, 1.0f);
@@ -412,7 +486,7 @@ public class BazarModClient implements ClientModInitializer {
         }
 
         // =========================================================================
-        // 2 & 3. CINEMATIC SUBTITLES HUD + RIGHT SPECTATOR SUPPORT GAUGE
+        // 2 & 3. CINEMATIC SUBTITLES HUD + STREET RULES + SPECTATOR SUPPORT GAUGE
         // =========================================================================
         if (phase == BattlePhase.MOB_ROUND || phase == BattlePhase.PLAYER_ROUND) {
             boolean isMobTurn = (phase == BattlePhase.MOB_ROUND);
@@ -420,33 +494,55 @@ public class BazarModClient implements ClientModInitializer {
             double remainingSec = Math.max(0.0, (phaseEndMs - now) / 1000.0);
             double progressRatio = Math.max(0.0, Math.min(1.0, (double) (phaseEndMs - now) / totalPhaseMs));
 
-            // --- TOP: SLEEK SHRINKING TIMER BAR & COMPACT VS TITLE ---
-            int topBarW = Math.min(screenW - 80, 320);
+            // --- TOP: SHRINKING TIMER BAR & ROUND HEADER ---
+            int topBarW = Math.min(screenW - 80, 340);
             int topBarX = centerX - topBarW / 2;
             ctx.fill(topBarX, 8, topBarX + topBarW, 12, 0x88111118);
             int filledTimerW = (int) (topBarW * progressRatio);
-            int timerColor = isMobTurn ? 0xFFFF5252 : 0xFF00E5FF;
+            int timerColor = isMobTurn ? 0xFFFF5252 : ("BLITZ".equals(currentRuleId) ? 0xFFFFD54F : (isMyTurn ? 0xFF00E5FF : 0xFF69F0AE));
             ctx.fill(centerX - filledTimerW / 2, 8, centerX + filledTimerW / 2, 12, timerColor);
 
             String pName = client.player.getName().getString();
-            String headerText = String.format(Locale.US, "§b%s  §7VS  §6%s  §8|  §f%.1fс",
-                    pName, currentMobNickname, remainingSec);
+            String leftSideTitle = isDuo ? (pName + " + " + partnerName) : pName;
+            String headerText = String.format(Locale.US, "§eРАУНД %d/%d  §8|  §b%s §7VS §6%s  §8|  §f%.1fс",
+                    currentRound, maxRounds, leftSideTitle, currentMobNickname, remainingSec);
             ctx.drawCenteredTextWithShadow(tr, Text.literal(headerText), centerX, 16, 0xFFFFFFFF);
 
-            // --- RIGHT SIDE: SWAYING SPECTATOR SUPPORT METER ("Шкала поддержки смотрящих") ---
+            int nextTopY = 28;
+            // Street Rule Banner (e.g., BLITZ, TABOO, FREESTYLE, GEAR_ROAST)
+            if (!currentRuleTitle.isEmpty()) {
+                int ruleColor = "TABOO".equals(currentRuleId) ? 0xFFFF5252 : ("BLITZ".equals(currentRuleId) ? 0xFFFFD54F : 0xFF40C4FF);
+                ctx.drawCenteredTextWithShadow(tr, Text.literal(currentRuleTitle), centerX, nextTopY, ruleColor);
+                nextTopY += 11;
+            }
+            // Player Psychedelicraft State Badge (e.g., 🍺 ПОД ШАФЕ / 🌿 НА ЧИЛЛЕ)
+            if (!playerStateLabel.isEmpty()) {
+                ctx.drawCenteredTextWithShadow(tr, Text.literal(playerStateLabel), centerX, nextTopY, 0xFFCE93D8);
+                nextTopY += 11;
+            }
+            // Inter-round Смотрящий comment
+            if (!interRoundJudgeNote.isEmpty()) {
+                String shortNote = interRoundJudgeNote.length() > 74 ? interRoundJudgeNote.substring(0, 71) + "..." : interRoundJudgeNote;
+                ctx.drawCenteredTextWithShadow(tr, Text.literal(shortNote), centerX, nextTopY, 0xFFFFE082);
+                nextTopY += 11;
+            }
+            // Smoke break nudge banner
+            if (!nudgeBannerText.isEmpty() && now < nudgeBannerExpireMs) {
+                ctx.drawCenteredTextWithShadow(tr, Text.literal(nudgeBannerText), centerX, nextTopY, 0xFF69F0AE);
+            }
+
+            // --- RIGHT SIDE: SWAYING SPECTATOR SUPPORT METER ---
             updateAndRenderSpectatorSupportGauge(ctx, tr, screenW, screenH, now, isMobTurn);
 
-            // --- BOTTOM: CINEMATIC SUBTITLES (CENTER OF SCREEN STAYS 100% OPEN!) ---
+            // --- BOTTOM: CINEMATIC SUBTITLES ---
             if (isMobTurn) {
                 double mobProg = Math.min(0.999, (double) (now - phaseStartMs) / totalPhaseMs);
                 int lineIdx = Math.min(currentMobDissLines.size() - 1, (int) (mobProg * currentMobDissLines.size()));
                 String currentLine = currentMobDissLines.get(lineIdx);
 
-                // Speaker tag above subtitle
-                String speakerTag = "§6" + currentMobNickname + " §7(" + (lineIdx + 1) + "/" + currentMobDissLines.size() + "):";
+                String speakerTag = "§6" + currentMobNickname + " §7(Раунд " + currentRound + " • " + (lineIdx + 1) + "/" + currentMobDissLines.size() + "):";
                 ctx.drawCenteredTextWithShadow(tr, Text.literal(speakerTag), centerX, screenH - 54, 0xFFFFAA00);
 
-                // Big, bold cinematic subtitle with soft dark backing pill
                 List<OrderedText> subLines = tr.wrapLines(Text.literal("«" + currentLine + "»"), Math.min(screenW - 90, 420));
                 int subY = screenH - 40;
                 for (OrderedText ot : subLines) {
@@ -456,31 +552,40 @@ public class BazarModClient implements ClientModInitializer {
                     subY += 13;
                 }
             } else {
-                // Player's Round:
-                // 1) Last mob punchline shown subtly above so player knows what to clap back at
                 String lastMobLine = currentMobDissLines.get(currentMobDissLines.size() - 1);
                 String shortMobLine = lastMobLine.length() > 64 ? lastMobLine.substring(0, 61) + "..." : lastMobLine;
                 ctx.drawCenteredTextWithShadow(tr,
                         Text.literal("§7Наезд: §f«" + shortMobLine + "»"),
                         centerX, screenH - 58, 0xFFCCCCCC);
 
-                // 2) Single clean horizontal row of big neon word pills!
-                renderNeonWordPillsRow(ctx, tr, centerX, screenH - 42, screenW - 95, currentWords);
+                if ("FREESTYLE".equals(currentRuleId) || currentWords.isEmpty()) {
+                    ctx.drawCenteredTextWithShadow(tr,
+                            Text.literal("🔥 СВОБОДНЫЙ ФРИСТАЙЛ БЕЗ СЛОВ — РАЗНЕСИ ЕГО ПО СМЫСЛУ!"),
+                            centerX, screenH - 38, 0xFF40C4FF);
+                } else {
+                    boolean isDrunk = "DRUNK".equals(playerStateTag);
+                    renderNeonWordPillsRow(ctx, tr, centerX, screenH - 42, screenW - 95, currentWords, isDrunk, now);
+                }
 
-                // 3) Thin pulsing microphone line at the very bottom
-                float level = MicrophoneRecorder.getCurrentLevel();
-                int micLineW = Math.min(screenW - 110, 300);
-                int micX = centerX - micLineW / 2;
-                int micY = screenH - 18;
-                ctx.fill(micX, micY, micX + micLineW, micY + 4, 0x77181822);
-                int activeW = (int) (micLineW * level);
-                int pulseColor = level > 0.65f ? 0xFFFF5252 : (level > 0.12f ? 0xFF69F0AE : 0xFF40C4FF);
-                ctx.fill(centerX - activeW / 2, micY, centerX + activeW / 2, micY + 4, pulseColor);
+                if (isMyTurn) {
+                    float level = MicrophoneRecorder.getCurrentLevel();
+                    int micLineW = Math.min(screenW - 110, 300);
+                    int micX = centerX - micLineW / 2;
+                    int micY = screenH - 18;
+                    ctx.fill(micX, micY, micX + micLineW, micY + 4, 0x77181822);
+                    int activeW = (int) (micLineW * level);
+                    int pulseColor = level > 0.65f ? 0xFFFF5252 : (level > 0.12f ? 0xFF69F0AE : 0xFF40C4FF);
+                    ctx.fill(centerX - activeW / 2, micY, centerX + activeW / 2, micY + 4, pulseColor);
 
-                String micPrompt = level > 0.08f
-                        ? "🎙 МИКРОФОН ПИШЕТ — ДАВИ НАПОРОМ!"
-                        : "🎙 ГОВОРИ В МИКРОФОН ИЛИ ПИШИ В ЧАТ [T]";
-                ctx.drawCenteredTextWithShadow(tr, Text.literal(micPrompt), centerX, screenH - 12, 0xFFDDDDDD);
+                    String micPrompt = level > 0.08f
+                            ? "🎙 МИКРОФОН ПИШЕТ — ДАВИ НАПОРОМ!  [X] Перекур"
+                            : "🎙 ГОВОРИ В МИКРОФОН / ЧАТ [T]  |  [X] Перекур";
+                    ctx.drawCenteredTextWithShadow(tr, Text.literal(micPrompt), centerX, screenH - 12, 0xFFDDDDDD);
+                } else {
+                    ctx.drawCenteredTextWithShadow(tr,
+                            Text.literal("🤝 ОЧЕРЕДЬ НАПАРНИКА (" + partnerName + ") — ПОДДЕРЖИ КЕНТА!"),
+                            centerX, screenH - 14, 0xFF69F0AE);
+                }
             }
             return;
         }
@@ -489,9 +594,13 @@ public class BazarModClient implements ClientModInitializer {
         // 4. EVALUATING
         // =========================================================================
         if (phase == BattlePhase.EVALUATING) {
-            ctx.fill(centerX - 150, screenH - 44, centerX + 150, screenH - 14, 0xBB101018);
-            ctx.drawCenteredTextWithShadow(tr, Text.literal("⏳ СМОТРЯЩИЕ СОВЕЩАЮТСЯ И ДЕЛАЮТ РАЗБОР..."), centerX, screenH - 36, 0xFFFFD54F);
-            ctx.drawCenteredTextWithShadow(tr, Text.literal("Оцениваем напор, панчи и слова из суфлера"), centerX, screenH - 24, 0xFFBBBBBB);
+            ctx.fill(centerX - 155, screenH - 44, centerX + 155, screenH - 14, 0xBB101018);
+            ctx.drawCenteredTextWithShadow(tr,
+                    Text.literal("⏳ СМОТРЯЩИЙ ОЦЕНИВАЕТ РАУНД " + currentRound + "/" + maxRounds + "..."),
+                    centerX, screenH - 36, 0xFFFFD54F);
+            ctx.drawCenteredTextWithShadow(tr,
+                    Text.literal("Анализируем смысл ответа и готовим реакцию моба"),
+                    centerX, screenH - 24, 0xFFBBBBBB);
             return;
         }
 
@@ -567,35 +676,20 @@ public class BazarModClient implements ClientModInitializer {
         }
     }
 
-    /**
-     * Renders the vertical "Шкала поддержки смотрящих" on the right side of the screen.
-     * Dynamically sways/wobbles in real time:
-     * - Top (Red/Orange) = Spectators leaning toward Mob
-     * - Bottom (Cyan/Green) = Spectators leaning toward Player
-     */
     private static void updateAndRenderSpectatorSupportGauge(DrawContext ctx, TextRenderer tr, int screenW, int screenH, long now, boolean isMobTurn) {
         long dtMs = Math.min(100L, Math.max(1L, now - lastSupportTickMs));
         lastSupportTickMs = now;
         float dt = dtMs / 1000.0f;
 
-        if (isMobTurn) {
-            // During mob's round, support slowly drifts toward the mob (0.30)
-            float target = 0.30f;
-            spectatorSupportBase += (target - spectatorSupportBase) * (1.8f * dt);
-        } else {
-            // During player's round, loud/confident voice pushes support toward player (up to 0.88),
-            // while silence lets it drift back toward the mob (0.34).
+        if (!isMobTurn && isMyTurn) {
             float mic = MicrophoneRecorder.getCurrentLevel();
-            if (mic > 0.12f) {
-                spectatorSupportBase = Math.min(0.88f, spectatorSupportBase + (0.28f * mic * dt));
-            } else {
-                spectatorSupportBase = Math.max(0.28f, spectatorSupportBase - (0.09f * dt));
+            if (mic > 0.14f) {
+                spectatorSupportBase = Math.min(0.92f, spectatorSupportBase + (0.08f * mic * dt));
             }
         }
 
-        // Organic multi-frequency wobble ("пусть шкала виляет")
         double sec = now / 1000.0;
-        float wobble = (float) (Math.sin(sec * 5.2) * 0.055 + Math.sin(sec * 11.7) * 0.025);
+        float wobble = (float) (Math.sin(sec * 5.2) * 0.045 + Math.sin(sec * 11.7) * 0.02);
         float displayedSupport = Math.max(0.05f, Math.min(0.95f, spectatorSupportBase + wobble));
 
         int gaugeW = 14;
@@ -603,15 +697,12 @@ public class BazarModClient implements ClientModInitializer {
         int gx = screenW - 28;
         int gy = (screenH / 2) - (gaugeH / 2);
 
-        // Header above gauge
         ctx.drawCenteredTextWithShadow(tr, Text.literal("ГОЛОСА"), gx + gaugeW / 2, gy - 21, 0xFFFFD54F);
         ctx.drawCenteredTextWithShadow(tr, Text.literal("МОБ"), gx + gaugeW / 2, gy - 10, 0xFFFF5252);
 
-        // Outer frame
         ctx.fill(gx - 2, gy - 2, gx + gaugeW + 2, gy + gaugeH + 2, 0xCC0D0E14);
         ctx.drawBorder(gx - 2, gy - 2, gaugeW + 4, gaugeH + 4, 0xFF666677);
 
-        // Split fill: Top part = Mob (crimson/orange), Bottom part = Player (cyan/emerald)
         int playerHeight = (int) (gaugeH * displayedSupport);
         int mobHeight = gaugeH - playerHeight;
 
@@ -622,31 +713,24 @@ public class BazarModClient implements ClientModInitializer {
             ctx.fill(gx, gy + mobHeight, gx + gaugeW, gy + gaugeH, 0xFF00E676);
         }
 
-        // 50/50 center tick mark
         int midY = gy + gaugeH / 2;
         ctx.fill(gx - 3, midY, gx + gaugeW + 3, midY + 1, 0xAAFFFFFF);
 
-        // Animated swaying pointer needle at the split boundary
         int needleY = gy + mobHeight;
         ctx.fill(gx - 5, needleY - 1, gx + gaugeW + 5, needleY + 2, 0xFFFFEB3B);
 
-        // Percentage readout & label below gauge
         int playerPct = Math.round(displayedSupport * 100.0f);
-        ctx.drawCenteredTextWithShadow(tr, Text.literal("ТЫ"), gx + gaugeW / 2, gy + gaugeH + 5, 0xFF69F0AE);
+        ctx.drawCenteredTextWithShadow(tr, Text.literal(isDuo ? "ДУО" : "ТЫ"), gx + gaugeW / 2, gy + gaugeH + 5, 0xFF69F0AE);
         ctx.drawCenteredTextWithShadow(tr, Text.literal(playerPct + "%"), gx + gaugeW / 2, gy + gaugeH + 15, 0xFFFFFFFF);
     }
 
-    /**
-     * Renders the required prompt words in a single clean horizontal row of bright neon pills.
-     */
-    private static void renderNeonWordPillsRow(DrawContext ctx, TextRenderer tr, int centerX, int y, int maxRowWidth, List<String> words) {
+    private static void renderNeonWordPillsRow(DrawContext ctx, TextRenderer tr, int centerX, int y, int maxRowWidth, List<String> words, boolean isDrunk, long nowMs) {
         if (words.isEmpty()) return;
 
         int padX = 7;
         int gap = 6;
         int pillH = 16;
 
-        // Calculate total width to see if we need compact padding
         int totalW = 0;
         for (String w : words) {
             totalW += tr.getWidth(w.toUpperCase(Locale.ROOT)) + padX * 2 + gap;
@@ -664,15 +748,23 @@ public class BazarModClient implements ClientModInitializer {
         }
 
         int curX = centerX - totalW / 2;
-        for (String word : words) {
+        double sec = nowMs / 1000.0;
+        for (int i = 0; i < words.size(); i++) {
+            String word = words.get(i);
             String upper = word.toUpperCase(Locale.ROOT);
             int wText = tr.getWidth(upper);
             int pillW = wText + padX * 2;
 
-            // Dark translucent pill with bright neon cyan/green border
-            ctx.fill(curX, y, curX + pillW, y + pillH, 0xCC0D1B2A);
-            ctx.drawBorder(curX, y, pillW, pillH, 0xFF00E5FF);
-            ctx.drawTextWithShadow(tr, Text.literal(upper), curX + padX, y + 4, 0xFF69F0AE);
+            // If player drank alcohol ("Храбрая вода"), word pills gently sway up/down & sideways!
+            int offsetX = isDrunk ? (int) Math.round(Math.sin(sec * 3.8 + i * 1.4) * 4.0) : 0;
+            int offsetY = isDrunk ? (int) Math.round(Math.cos(sec * 4.5 + i * 1.9) * 3.0) : 0;
+
+            int px = curX + offsetX;
+            int py = y + offsetY;
+
+            ctx.fill(px, py, px + pillW, py + pillH, 0xCC0D1B2A);
+            ctx.drawBorder(px, py, pillW, pillH, isDrunk ? 0xFFCE93D8 : 0xFF00E5FF);
+            ctx.drawTextWithShadow(tr, Text.literal(upper), px + padX, py + 4, 0xFF69F0AE);
 
             curX += pillW + gap;
         }

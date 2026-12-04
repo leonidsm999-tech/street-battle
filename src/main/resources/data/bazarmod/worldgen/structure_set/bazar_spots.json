@@ -2,21 +2,29 @@
   "structures": [
     {
       "structure": "bazarmod:padik",
-      "weight": 1
+      "weight": 2
     },
     {
       "structure": "bazarmod:beer_kiosk",
-      "weight": 1
+      "weight": 2
     },
     {
       "structure": "bazarmod:garage",
+      "weight": 2
+    },
+    {
+      "structure": "bazarmod:trap_house",
+      "weight": 2
+    },
+    {
+      "structure": "bazarmod:nether_rift",
       "weight": 1
     }
   ],
   "placement": {
     "type": "minecraft:random_spread",
     "salt": 1488228,
-    "spacing": 22,
-    "separation": 8
+    "spacing": 20,
+    "separation": 7
   }
 }

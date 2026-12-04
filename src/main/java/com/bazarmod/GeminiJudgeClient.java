@@ -17,34 +17,32 @@ public class GeminiJudgeClient {
     public record JudgeVerdict(
             boolean win,
             int score,
+            boolean tabooViolated,
             List<String> usedWords,
             String playerTranscript,
             String bestPunch,
             String judgeComment,
-            String mobReaction
+            String mobReaction,
+            List<String> nextMobDiss,
+            List<String> nextPromptWords
     ) {}
 
     public record ConnectionTestResult(boolean ok, String message) {}
 
     private static final Gson GSON = new Gson();
-    private static final String STABLE_FALLBACK_MODEL = "gemini-3.8-flash";
+    private static final List<String> FALLBACK_MODELS = List.of(
+            "gemini-3.8-flash",
+            "gemini-flash-latest"
+    );
 
-    private static volatile HttpClient cachedClient = null;
-    private static volatile String cachedProxySignature = "";
-
-    private static synchronized HttpClient getSharedClient(String proxyHost, int proxyPort) {
-        String sig = (proxyHost == null ? "" : proxyHost.trim()) + ":" + proxyPort;
-        if (cachedClient == null || !sig.equals(cachedProxySignature)) {
-            HttpClient.Builder builder = HttpClient.newBuilder()
-                    .version(HttpClient.Version.HTTP_1_1)
-                    .connectTimeout(Duration.ofSeconds(25));
-            if (proxyHost != null && !proxyHost.isBlank() && proxyPort > 0) {
-                builder.proxy(ProxySelector.of(new InetSocketAddress(proxyHost.trim(), proxyPort)));
-            }
-            cachedClient = builder.build();
-            cachedProxySignature = sig;
+    private static HttpClient createClient(String proxyHost, int proxyPort) {
+        HttpClient.Builder builder = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(20));
+        if (proxyHost != null && !proxyHost.isBlank() && proxyPort > 0) {
+            builder.proxy(ProxySelector.of(new InetSocketAddress(proxyHost.trim(), proxyPort)));
         }
-        return cachedClient;
+        return builder.build();
     }
 
     private static boolean isRetryableStatus(int code) {
@@ -60,25 +58,41 @@ public class GeminiJudgeClient {
             }
         } catch (Exception ignored) {}
         if (statusCode == 503) {
-            return "503 (Серверы Google перегружены — модель временно занята)";
+            return "503 (Модель перегружена на стороне Google)";
+        }
+        if (statusCode == 429) {
+            return "429 (Слишком много запросов в минуту — подожди 10 сек)";
         }
         return msg;
     }
 
     private static HttpResponse<String> sendWithRetries(
-            HttpClient client,
+            String proxyHost,
+            int proxyPort,
             String apiKey,
             String primaryModel,
             String jsonBody,
             int maxAttempts,
             Duration requestTimeout
     ) throws Exception {
-        String currentModel = primaryModel;
+        List<String> modelSequence = new ArrayList<>();
+        modelSequence.add(primaryModel);
+        modelSequence.add(primaryModel);
+        for (String fb : FALLBACK_MODELS) {
+            if (!fb.equalsIgnoreCase(primaryModel)) {
+                modelSequence.add(fb);
+            }
+        }
+
         HttpResponse<String> lastResponse = null;
         Exception lastException = null;
 
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        int totalTries = Math.max(maxAttempts, modelSequence.size());
+        for (int attempt = 1; attempt <= totalTries; attempt++) {
+            String currentModel = modelSequence.get(Math.min(attempt - 1, modelSequence.size() - 1));
             try {
+                HttpClient client = createClient(proxyHost, proxyPort);
+
                 String url = "https://generativelanguage.googleapis.com/v1beta/models/"
                         + currentModel + ":generateContent?key=" + apiKey;
 
@@ -96,28 +110,24 @@ public class GeminiJudgeClient {
                     return response;
                 }
 
-                if (isRetryableStatus(response.statusCode()) && attempt < maxAttempts) {
+                boolean canRetry = isRetryableStatus(response.statusCode())
+                        || (response.statusCode() == 404 && attempt > 1);
+
+                if (canRetry && attempt < totalTries) {
                     BazarMod.LOGGER.warn("Gemini API returned {} on model {} (attempt {}/{}), retrying...",
-                            response.statusCode(), currentModel, attempt, maxAttempts);
-
-                    // If a preview model is overloaded (503) on the last retry, fall back to stable gemini-3.8-flash
-                    if (response.statusCode() == 503 && attempt == maxAttempts - 1 && !STABLE_FALLBACK_MODEL.equals(currentModel)) {
-                        BazarMod.LOGGER.info("Switching fallback attempt to stable model: {}", STABLE_FALLBACK_MODEL);
-                        currentModel = STABLE_FALLBACK_MODEL;
-                    }
-
-                    Thread.sleep(1500L * attempt);
+                            response.statusCode(), currentModel, attempt, totalTries);
+                    Thread.sleep(1200L * attempt);
                     continue;
                 }
 
                 return response;
             } catch (Exception e) {
                 lastException = e;
-                if (attempt < maxAttempts) {
-                    BazarMod.LOGGER.warn("Gemini API network error ({}) on attempt {}/{}, retrying...",
-                            e.getClass().getSimpleName(), attempt, maxAttempts);
+                if (attempt < totalTries) {
+                    BazarMod.LOGGER.warn("Gemini API network error ({}: {}) on attempt {}/{}, retrying...",
+                            e.getClass().getSimpleName(), e.getMessage(), attempt, totalTries);
                     try {
-                        Thread.sleep(1500L * attempt);
+                        Thread.sleep(1200L * attempt);
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                         throw e;
@@ -139,7 +149,7 @@ public class GeminiJudgeClient {
             int proxyPort
     ) {
         String apiKey = rawApiKey == null ? "" : rawApiKey.trim();
-        String model = (rawModel == null || rawModel.isBlank()) ? STABLE_FALLBACK_MODEL : rawModel.trim();
+        String model = (rawModel == null || rawModel.isBlank()) ? "gemini-3.8-flash" : rawModel.trim();
         String proxyHost = rawProxyHost == null ? "" : rawProxyHost.trim();
 
         if (apiKey.isEmpty()) {
@@ -151,8 +161,6 @@ public class GeminiJudgeClient {
         return CompletableFuture.supplyAsync(() -> {
             long startMs = System.currentTimeMillis();
             try {
-                HttpClient client = getSharedClient(proxyHost, proxyPort);
-
                 JsonObject textPart = new JsonObject();
                 textPart.addProperty("text", "Ответь одним словом: ОК");
 
@@ -174,12 +182,13 @@ public class GeminiJudgeClient {
                 requestBody.add("generationConfig", genConfig);
 
                 HttpResponse<String> response = sendWithRetries(
-                        client,
+                        proxyHost,
+                        proxyPort,
                         apiKey,
                         model,
                         GSON.toJson(requestBody),
                         3,
-                        Duration.ofSeconds(30)
+                        Duration.ofSeconds(25)
                 );
                 long elapsedMs = System.currentTimeMillis() - startMs;
 
@@ -212,93 +221,132 @@ public class GeminiJudgeClient {
         });
     }
 
-    public static CompletableFuture<JudgeVerdict> evaluateAsync(
+    public static CompletableFuture<JudgeVerdict> evaluateRoundAsync(
             String mobName,
             String mobClaim,
             List<String> requiredWords,
             int effectiveWinThreshold,
-            byte[] wavData
+            int roundNumber,
+            int maxRounds,
+            boolean isDuo,
+            String speakerName,
+            String ruleId,
+            String tabooWord,
+            String playerStateNote,
+            String playerInventoryRoast,
+            List<String> conversationHistory,
+            byte[] wavDataOrNull,
+            String chatTextOrNull
     ) {
         BazarConfig cfg = BazarConfig.get();
 
         if (cfg.mockMode || cfg.apiKey == null || cfg.apiKey.isBlank()) {
-            return CompletableFuture.completedFuture(buildFallbackVerdict(cfg, effectiveWinThreshold, requiredWords, null));
+            return CompletableFuture.completedFuture(
+                    buildFallbackVerdict(cfg, effectiveWinThreshold, mobName, requiredWords, tabooWord, chatTextOrNull)
+            );
         }
 
-        String prompt = String.format(
-                "Ты — жёсткий, едкий «Смотрящий» (пахан и судья дворовых и блатных словесных разборок) в мире Minecraft.\n" +
-                "Игрок схлестнулся на стрелке с мобом (%s), который кинул ему предъяву: «%s».\n" +
-                "У игрока было %d секунд, чтобы «перебазарить» моба по-пацански, используя обязательные слова из суфлера: [%s].\n\n" +
-                "Прослушай аудиозапись ответа игрока и сделай разбор баттла по 3 критериям:\n" +
-                "1. Напор, дерзость и уверенность в голосе (не зассал ли, не замямлил ли, давил ли как настоящий авторитет).\n" +
-                "2. Использование слов из суфлера (какие слова из списка игрок реально произнес; учитывай склонения и падежи).\n" +
-                "3. Жёсткость, угар и острота ответа на предъяву моба.\n\n" +
-                "Если на записи тишина или невнятное блеяние — ставь низкий балл (5-25) и win=false.\n" +
-                "Отвечай максимально живым дворовым, уличным и блатным слэнгом с сочным матом (бля, нахуй, сука, пиздец, ебать, фраер, терпила, зашквар, баклан) для угара, как в трэш-стримах!\n" +
-                "Верни ответ СТРОГО в формате JSON со следующими полями:\n" +
-                "{\n" +
-                "  \"win\": boolean (true если score >= %d, иначе false),\n" +
-                "  \"score\": integer (от 0 до 100),\n" +
-                "  \"player_transcript\": \"Точная расшифровка того, что игрок сказал в микрофон (если тишина — напиши '[Тишина / неразборчиво]')\",\n" +
-                "  \"used_words\": [\"список слов из суфлера, которые игрок реально сказал\"],\n" +
-                "  \"best_punch\": \"Самая разъёбная фраза/панч игрока за раунд (или главная причина слива, если он затупил)\",\n" +
-                "  \"judge_comment\": \"Разбор баттла (2-3 предложения) с матом и пацанским слэнгом: разбери подачу, ответ на предъяву и как вплёл слова\",\n" +
-                "  \"mob_reaction\": \"Короткая (1 предложение) финальная фраза моба с матом/слэнгом перед тем как слиться или уебать игрока\"\n" +
-                "}",
-                mobName,
-                mobClaim,
-                cfg.battleDurationSec,
-                String.join(", ", requiredWords),
-                effectiveWinThreshold
-        );
-
-        String base64Audio = Base64.getEncoder().encodeToString(wavData);
-        return sendGeminiRequest(cfg, prompt, base64Audio, null, effectiveWinThreshold);
-    }
-
-    public static CompletableFuture<JudgeVerdict> evaluateTextAsync(
-            String mobName,
-            String mobClaim,
-            List<String> requiredWords,
-            int effectiveWinThreshold,
-            String playerText
-    ) {
-        BazarConfig cfg = BazarConfig.get();
-
-        if (cfg.mockMode || cfg.apiKey == null || cfg.apiKey.isBlank()) {
-            return CompletableFuture.completedFuture(buildFallbackVerdict(cfg, effectiveWinThreshold, requiredWords, playerText));
+        if (chatTextOrNull == null && (wavDataOrNull == null || wavDataOrNull.length <= 4000)) {
+            return CompletableFuture.completedFuture(new JudgeVerdict(
+                    false,
+                    10,
+                    false,
+                    List.of(),
+                    "[Микрофон не записал звук — проверь устройство или пиши в чат T]",
+                    "Тишина в эфире",
+                    "Ты вообще ничего не сказал или микрофон молчит! Пиши в чат [T] или говори громче.",
+                    "Чё язык проглотил, фраер? Проваливай!",
+                    List.of(
+                            "Ты чё молчишь, как рыба об лёд, " + speakerName + "?!",
+                            "Нечего ответить по фактам — значит ты пустозвон, блядь!",
+                            "Даю последний шанс вывезти этот базар, иначе летишь на спавн!"
+                    ),
+                    BazarDictionary.pickFreshWords(null, 2, requiredWords, 4)
+            ));
         }
 
+        String historyBlock = conversationHistory.isEmpty()
+                ? "Это 1-й раунд стрелки, предыдущих реплик ещё не было."
+                : "История предыдущих раундов этой стрелки:
+" + String.join("
+", conversationHistory);
+
+        String duoContext = isDuo
+                ? "Это ДУО-БАТТЛ (двое кентов против моба). В этом раунде слово держит: " + speakerName + "."
+                : "Игрок (" + speakerName + ") баттлится один на один.";
+
+        String ruleContext = switch (ruleId) {
+            case "BLITZ" -> "ОСОБОЕ ПРАВИЛО РАУНДА: БЛИЦ (7 секунд) — оценивай скорость, резкость и напор.";
+            case "TABOO" -> "ОСОБОЕ ПРАВИЛО РАУНДА: ЗАПРЕЩЁННОЕ СЛОВО (ТАБУ) = «" + tabooWord + "». Если игрок произнёс или написал это слово (в любой форме), ОБЯЗАТЕЛЬНО поставь `taboo_violated: true` и сними 25 баллов за косяк!";
+            case "FREESTYLE" -> "ОСОБОЕ ПРАВИЛО РАУНДА: ФРИСТАЙЛ БЕЗ СУФЛЁРА — обязательных слов нет, оценивай чистый импровиз и юмор.";
+            case "GEAR_ROAST" -> "ОСОБОЕ ПРАВИЛО РАУНДА: СПРОС ЗА ШМОТ — моб стебёт инвентарь игрока (" + playerInventoryRoast + "), а игрок должен оправдаться или унизить моба в ответ.";
+            default -> "Стандартные уличные правила.";
+        };
+
+        String stateAndGearBlock = "Состояние и экипировка игрока: " + playerInventoryRoast + ". "
+                + (playerStateNote == null || playerStateNote.isBlank() ? "" : playerStateNote);
+
+        String wordsInstruction = requiredWords.isEmpty()
+                ? "Обязательных слов нет (свободный фристайл)."
+                : "Обязательные слова из суфлера на этот раунд: [" + String.join(", ", requiredWords) + "].";
+
+        String inputSourceInstruction = (chatTextOrNull != null)
+                ? "Игрок ответил текстом в чат: «" + chatTextOrNull + "»."
+                : "Прослушай прикреплённую аудиозапись голоса игрока.";
+
         String prompt = String.format(
-                "Ты — жёсткий, едкий «Смотрящий» (пахан и судья дворовых и блатных словесных разборок) в мире Minecraft.\n" +
-                "Игрок схлестнулся на стрелке с мобом (%s), который кинул ему предъяву: «%s».\n" +
-                "Игрок ответил текстом в чат (вместо микрофона), пытаясь «перебазарить» моба по-пацански, используя обязательные слова из суфлера: [%s].\n\n" +
-                "Вот ответ игрока: «%s»\n\n" +
-                "Оцени его ответ по 3 критериям:\n" +
-                "1. Напор, дерзость и пацанский стиль (не зассал ли, не извинялся ли, давил ли как настоящий авторитет).\n" +
-                "2. Использование слов из суфлера (какие слова из списка игрок реально написал; учитывай склонения и падежи).\n" +
-                "3. Жёсткость, угар и острота ответа на предъяву моба.\n\n" +
-                "Если игрок написал отписку в пару букв или бред — ставь низкий балл (5-25) и win=false.\n" +
-                "Отвечай максимально живым дворовым, уличным и блатным слэнгом с сочным матом (бля, нахуй, сука, пиздец, ебать, фраер, терпила, зашквар, баклан) для угара!\n" +
-                "Верни ответ СТРОГО в формате JSON со следующими полями:\n" +
+                "Ты — жёсткий, харизматичный «Смотрящий» (судья дворовых и блатных разборок) в мире Minecraft, а также сценарист живых ответов моба.\n" +
+                "Стрелка против моба: %s. Сейчас идёт РАУНД %d из %d.\n" +
+                "%s\n" +
+                "%s\n" +
+                "%s\n" +
+                "%s\n\n" +
+                "Текущая предъява моба, на которую отвечал игрок: «%s»\n" +
+                "%s\n" +
+                "%s\n\n" +
+                "Правила оценки раунда:\n" +
+                "1. Смысловая связка: ответил ли игрок по существу на предъяву моба (за бессмысленное «ты блядь нет ты блядь» без аргументов ставь 15-35 баллов!).\n" +
+                "2. Напор, уверенность, юмор и креатив.\n" +
+                "3. Использование слов из суфлера (если они есть) и соблюдение запретного слова (если правило TABOO).\n\n" +
+                "Также придумай живую контратаку моба (`next_mob_diss` — массив ровно из 3 коротких строк) для следующего раунда:\n" +
+                "- Моб ОБЯЗАН зацепиться за слова игрока ИЛИ подколоть его за шмот/состояние (%s)!\n" +
+                "- Никаких «ну ладно, понял, ухожу» в `next_mob_diss` — моб упирается и давит до конца!\n" +
+                "- Придумай 4 новых русских слова для суфлера (`next_prompt_words`), подходящих под продолжение спора.\n\n" +
+                "Стиль: сочный дворовый, пацанский и блатной слэнг с матом (бля, нахуй, сука, пиздец, фраер, терпила, зашквар, баклан) для угара.\n" +
+                "Верни ответ СТРОГО в формате JSON:\n" +
                 "{\n" +
                 "  \"win\": boolean (true если score >= %d, иначе false),\n" +
-                "  \"score\": integer (от 0 до 100),\n" +
-                "  \"player_transcript\": \"[Чат] %s\",\n" +
-                "  \"used_words\": [\"список слов из суфлера, которые игрок реально использовал\"],\n" +
-                "  \"best_punch\": \"Самая разъёбная фраза/панч игрока за раунд (или главная причина слива, если он затупил)\",\n" +
-                "  \"judge_comment\": \"Разбор баттла (2-3 предложения) с матом и пацанским слэнгом: разбери текст, ответ на предъяву и как вплёл слова\",\n" +
-                "  \"mob_reaction\": \"Короткая (1 предложение) финальная фраза моба с матом/слэнгом перед тем как слиться или уебать игрока\"\n" +
+                "  \"score\": integer (0-100),\n" +
+                "  \"taboo_violated\": boolean (true только если игрок сказал запретное слово «%s»),\n" +
+                "  \"player_transcript\": \"%s\",\n" +
+                "  \"used_words\": [\"слова из суфлера, которые игрок реально употребил\"],\n" +
+                "  \"best_punch\": \"Самая сильная фраза игрока в этом раунде (или причина провала)\",\n" +
+                "  \"judge_comment\": \"Оценка раунда от Смотрящего (1-2 предложения с матом/слэнгом)\",\n" +
+                "  \"mob_reaction\": \"Финальная фраза моба, если этот раунд окажется последним (1 предложение)\",\n" +
+                "  \"next_mob_diss\": [\"строка 1 ответа моба\", \"строка 2\", \"строка 3\"],\n" +
+                "  \"next_prompt_words\": [\"слово1\", \"слово2\", \"слово3\", \"слово4\"]\n" +
                 "}",
                 mobName,
+                roundNumber,
+                maxRounds,
+                duoContext,
+                ruleContext,
+                stateAndGearBlock,
+                historyBlock,
                 mobClaim,
-                String.join(", ", requiredWords),
-                playerText,
+                wordsInstruction,
+                inputSourceInstruction,
+                playerInventoryRoast,
                 effectiveWinThreshold,
-                playerText.replace("\"", "'")
+                tabooWord == null ? "" : tabooWord,
+                chatTextOrNull != null
+                        ? "[Чат: " + speakerName + "] " + chatTextOrNull.replace("\"", "'")
+                        : "Точная расшифровка того, что сказал " + speakerName + " в микрофон (если тишина — '[Тишина / неразборчиво]')"
         );
 
-        return sendGeminiRequest(cfg, prompt, null, "[Чат] " + playerText, effectiveWinThreshold);
+        String base64Audio = (wavDataOrNull != null) ? Base64.getEncoder().encodeToString(wavDataOrNull) : null;
+        String fallbackTranscript = (chatTextOrNull != null) ? "[Чат: " + speakerName + "] " + chatTextOrNull : null;
+        return sendGeminiRequest(cfg, prompt, base64Audio, fallbackTranscript, effectiveWinThreshold, mobName, requiredWords, tabooWord, chatTextOrNull);
     }
 
     private static CompletableFuture<JudgeVerdict> sendGeminiRequest(
@@ -306,12 +354,14 @@ public class GeminiJudgeClient {
             String prompt,
             String base64AudioOrNull,
             String fallbackTranscriptOrNull,
-            int effectiveWinThreshold
+            int effectiveWinThreshold,
+            String mobName,
+            List<String> currentWords,
+            String tabooWord,
+            String rawChatTextOrNull
     ) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                HttpClient client = getSharedClient(cfg.proxyHost, cfg.proxyPort);
-
                 JsonObject textPart = new JsonObject();
                 textPart.addProperty("text", prompt);
 
@@ -342,13 +392,14 @@ public class GeminiJudgeClient {
                 requestBody.add("contents", contents);
                 requestBody.add("generationConfig", genConfig);
 
-                String model = (cfg.model == null || cfg.model.isBlank()) ? STABLE_FALLBACK_MODEL : cfg.model.trim();
+                String model = (cfg.model == null || cfg.model.isBlank()) ? "gemini-3.8-flash" : cfg.model.trim();
                 HttpResponse<String> response = sendWithRetries(
-                        client,
+                        cfg.proxyHost,
+                        cfg.proxyPort,
                         cfg.apiKey.trim(),
                         model,
                         GSON.toJson(requestBody),
-                        3,
+                        4,
                         Duration.ofSeconds(60)
                 );
 
@@ -358,11 +409,14 @@ public class GeminiJudgeClient {
                     return new JudgeVerdict(
                             false,
                             0,
+                            false,
                             List.of(),
                             fallbackTranscriptOrNull != null ? fallbackTranscriptOrNull : "[Ошибка сети]",
                             "Нет связи с судьёй",
                             "Смотрящий не дозвонился до центра (" + errDetail + "). Попробуй ещё раз через пару секунд!",
-                            "Чё, связь отрубили? Расходимся нахуй!"
+                            "Чё, связь отрубили? Расходимся нахуй!",
+                            List.of("Связь оборвалась, бля, но разговор не окончен!", "Повтори свой расклад по новой!", "Не тормози, фраер!"),
+                            BazarDictionary.pickFreshWords(null, 2, currentWords, 4)
                     );
                 }
 
@@ -378,69 +432,139 @@ public class GeminiJudgeClient {
                 JsonObject verdictJson = JsonParser.parseString(rawText).getAsJsonObject();
 
                 int score = verdictJson.has("score") ? verdictJson.get("score").getAsInt() : 0;
+                boolean tabooViolated = verdictJson.has("taboo_violated") && verdictJson.get("taboo_violated").getAsBoolean();
+
+                String transcript = verdictJson.has("player_transcript")
+                        ? verdictJson.get("player_transcript").getAsString()
+                        : (fallbackTranscriptOrNull != null ? fallbackTranscriptOrNull : "[Расшифровка недоступна]");
+
+                // Double-check taboo word locally on transcript/chat text too!
+                if (tabooWord != null && !tabooWord.isBlank()) {
+                    String tabooRoot = tabooWord.toLowerCase(Locale.ROOT);
+                    if (tabooRoot.length() > 4) tabooRoot = tabooRoot.substring(0, tabooRoot.length() - 1);
+                    String checkStr = (transcript + " " + (rawChatTextOrNull == null ? "" : rawChatTextOrNull)).toLowerCase(Locale.ROOT);
+                    if (checkStr.contains(tabooRoot)) {
+                        tabooViolated = true;
+                    }
+                }
+                if (tabooViolated) {
+                    score = Math.max(5, score - 25);
+                }
+
                 boolean win = verdictJson.has("win") ? verdictJson.get("win").getAsBoolean() : (score >= effectiveWinThreshold);
+                if (tabooViolated && score < effectiveWinThreshold) {
+                    win = false;
+                }
 
                 List<String> used = new ArrayList<>();
                 if (verdictJson.has("used_words") && verdictJson.get("used_words").isJsonArray()) {
                     verdictJson.getAsJsonArray("used_words").forEach(el -> used.add(el.getAsString()));
                 }
 
-                String transcript = verdictJson.has("player_transcript")
-                        ? verdictJson.get("player_transcript").getAsString()
-                        : (fallbackTranscriptOrNull != null ? fallbackTranscriptOrNull : "[Расшифровка недоступна]");
                 String bestPunch = verdictJson.has("best_punch")
                         ? verdictJson.get("best_punch").getAsString()
                         : "Без ярких панчей";
                 String comment = verdictJson.has("judge_comment")
                         ? verdictJson.get("judge_comment").getAsString()
                         : "Базар принят по понятиям.";
+                if (tabooViolated && tabooWord != null && !tabooWord.isBlank()) {
+                    comment = "⚠ КОСЯК! Сказал запретное слово «" + tabooWord.toUpperCase(Locale.ROOT) + "» (-25 баллов)! " + comment;
+                }
+
                 String reaction = verdictJson.has("mob_reaction")
                         ? verdictJson.get("mob_reaction").getAsString()
                         : (win ? "Всё-всё, братан, рамсы попутал, съёбываю..." : "Слабовато кукарекаешь, держи в ебало!");
 
-                return new JudgeVerdict(win, score, used, transcript, bestPunch, comment, reaction);
+                List<String> nextDiss = new ArrayList<>();
+                if (verdictJson.has("next_mob_diss") && verdictJson.get("next_mob_diss").isJsonArray()) {
+                    verdictJson.getAsJsonArray("next_mob_diss").forEach(el -> {
+                        String s = el.getAsString().trim();
+                        if (!s.isEmpty()) nextDiss.add(s);
+                    });
+                }
+                if (nextDiss.isEmpty()) {
+                    nextDiss = List.of(
+                            "Ты думаешь, этими словами меня пробил, фраер?!",
+                            "Я тебя насквозь вижу, аргументы у тебя дырявые, блядь!",
+                            "Давай по существу отвечай, пока я тебя не зарыл!"
+                    );
+                }
+
+                List<String> nextWords = new ArrayList<>();
+                if (verdictJson.has("next_prompt_words") && verdictJson.get("next_prompt_words").isJsonArray()) {
+                    verdictJson.getAsJsonArray("next_prompt_words").forEach(el -> {
+                        String w = el.getAsString().trim();
+                        if (!w.isEmpty()) nextWords.add(w);
+                    });
+                }
+                if (nextWords.size() < 3) {
+                    nextWords = BazarDictionary.pickFreshWords(null, 2, currentWords, 4);
+                }
+
+                return new JudgeVerdict(win, score, tabooViolated, used, transcript, bestPunch, comment, reaction, nextDiss, nextWords);
 
             } catch (Exception e) {
                 BazarMod.LOGGER.error("Failed to call Gemini API", e);
+                String detail = e.getMessage() != null ? (e.getClass().getSimpleName() + ": " + e.getMessage()) : e.getClass().getSimpleName();
                 return new JudgeVerdict(
                         false,
                         0,
+                        false,
                         List.of(),
                         fallbackTranscriptOrNull != null ? fallbackTranscriptOrNull : "[Ошибка запроса]",
                         "Сбой связи",
-                        "Сбой связи со Смотрящим (" + e.getClass().getSimpleName() + "). Проверь интернет или прокси!",
-                        "Технические шоколадки, братан!"
+                        "Сбой связи со Смотрящим (" + detail + "). Проверь интернет или прокси!",
+                        "Технические шоколадки, братан!",
+                        List.of("Связь лагает, но я всё ещё жду ответку!", "Поясни за базар по новой!", "Не сливайся!"),
+                        BazarDictionary.pickFreshWords(null, 2, currentWords, 4)
                 );
             }
         });
     }
 
-    private static JudgeVerdict buildFallbackVerdict(BazarConfig cfg, int threshold, List<String> words, String typedTextOrNull) {
+    private static JudgeVerdict buildFallbackVerdict(BazarConfig cfg, int threshold, String mobName, List<String> words, String tabooWord, String typedTextOrNull) {
         if (!cfg.mockMode) {
             return new JudgeVerdict(
                     false,
                     0,
+                    false,
                     List.of(),
                     typedTextOrNull != null ? "[Чат] " + typedTextOrNull : "[API ключ не задан]",
                     "Нет ключа",
                     "Не задан api_key! Нажми [K] в игре и впиши ключ Gemini (или включи тестовый режим).",
-                    "Без ключа базар не принимается, фраер!"
+                    "Без ключа базар не принимается, фраер!",
+                    List.of("Вставь API ключ в настройках [K], фраер!"),
+                    words
             );
         }
-        int score = 45 + new Random().nextInt(50);
+        int score = 48 + new Random().nextInt(45);
+        boolean tabooViolated = false;
+        if (tabooWord != null && !tabooWord.isBlank() && typedTextOrNull != null
+                && typedTextOrNull.toLowerCase(Locale.ROOT).contains(tabooWord.toLowerCase(Locale.ROOT))) {
+            tabooViolated = true;
+            score = Math.max(10, score - 25);
+        }
         boolean win = score >= threshold;
-        List<String> used = words.subList(0, Math.min(2, words.size()));
+        List<String> used = words.isEmpty() ? List.of() : words.subList(0, Math.min(2, words.size()));
         String transcript = typedTextOrNull != null
                 ? "[Чат] " + typedTextOrNull
-                : "[Тестовый режим — запись микрофона не отправлялась в API]";
+                : "[Тестовый режим — голос не отправлялся в API]";
+        List<String> nextDiss = List.of(
+                "Ого, дерзко задвигаешь, но " + mobName + " так просто не сдаётся, бля!",
+                "На словах ты лев толстой, а на деле щас проверим!",
+                "Отвечай на второй заход, если духу хватит!"
+        );
         return new JudgeVerdict(
                 win,
                 score,
+                tabooViolated,
                 used,
                 transcript,
                 typedTextOrNull != null ? "«" + typedTextOrNull + "»" : "«Поясни за свой биом, бля, пока я тут порядок не навёл!»",
-                "[ТЕСТ] Напор охуенный, слова из суфлера вплёл по красоте, предъяву отбил чётко.",
-                win ? "Всё-всё, понял, ухожу без вопросов..." : "Не вывез ты базар, сука, держи леща!"
+                "[ТЕСТ] Раунд плотный, слова вплёл по красоте, предъяву отбил чётко.",
+                win ? "Всё-всё, понял, ухожу без вопросов..." : "Не вывез ты базар, сука, держи леща!",
+                nextDiss,
+                BazarDictionary.pickFreshWords(null, 2, words, 4)
         );
     }
 

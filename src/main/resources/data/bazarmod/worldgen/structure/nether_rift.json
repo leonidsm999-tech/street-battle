@@ -1,0 +1,6 @@
+{
+  "type": "bazarmod:nether_rift",
+  "biomes": "#bazarmod:has_bazar_spots",
+  "step": "surface_structures",
+  "spawn_overrides": {}
+}

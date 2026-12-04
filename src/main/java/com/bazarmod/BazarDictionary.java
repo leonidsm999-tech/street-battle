@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class BazarDictionary {
     public record PromptBundle(
             int tier,
+            int maxRounds,
             String tierBadge,
             String mobTypeKey,
             String mobStreetNickname,
@@ -121,7 +122,11 @@ public class BazarDictionary {
     }
 
     public static int resolveTier(LivingEntity entity) {
-        if (getSpotBossTag(entity) != null) {
+        String bossTag = getSpotBossTag(entity);
+        if (bossTag != null) {
+            if ("bazar_boss_ender".equals(bossTag) || "bazar_boss_nether".equals(bossTag)) {
+                return 4;
+            }
             return 3;
         }
         if (entity instanceof EnderDragonEntity || entity instanceof WitherEntity
@@ -143,14 +148,58 @@ public class BazarDictionary {
         return 2;
     }
 
-    public static PromptBundle generateFor(LivingEntity entity, int mobWinsCount) {
+    public static int resolveMaxRounds(int tier, String bossTag, boolean isDuo) {
+        int base;
+        if (bossTag != null) {
+            base = ("bazar_boss_ender".equals(bossTag) || "bazar_boss_garage".equals(bossTag) || "bazar_boss_trap".equals(bossTag)) ? 3 : 2;
+        } else {
+            base = switch (tier) {
+                case 1 -> 1; // Passive mobs: 1 quick round (or 2 if duo!)
+                case 2 -> 2; // Regular mobs: 2-round back-and-forth
+                case 3 -> 2; // Tough mobs: 2 rounds
+                case 4 -> 3; // Major bosses (Dragon, Wither, Warden): 3 epic rounds
+                default -> 2;
+            };
+        }
+        // In Duo mode, always give at least 2 rounds so both teammates get a turn!
+        return isDuo ? Math.max(2, base) : base;
+    }
+
+    public static List<String> pickFreshWords(String bossTag, int tier, Collection<String> excludeWords, int count) {
+        ensureLoaded();
+        List<String> pool = new ArrayList<>();
+        if (bossTag != null && BOSS_PROFILES.containsKey(bossTag)) {
+            pool.addAll(BOSS_PROFILES.get(bossTag).words());
+        }
+        pool.addAll(TIER_WORDS.getOrDefault(tier, List.of("поясни", "уважение", "базар", "авторитет", "расклад")));
+        if (tier < 4 && TIER_WORDS.containsKey(tier + 1)) {
+            pool.addAll(TIER_WORDS.get(tier + 1));
+        }
+        Set<String> exclLower = new HashSet<>();
+        for (String w : excludeWords) exclLower.add(w.toLowerCase(Locale.ROOT));
+
+        List<String> filtered = new ArrayList<>();
+        for (String w : pool) {
+            if (!exclLower.contains(w.toLowerCase(Locale.ROOT)) && !filtered.contains(w)) {
+                filtered.add(w);
+            }
+        }
+        if (filtered.size() < count) {
+            filtered = new ArrayList<>(new LinkedHashSet<>(pool));
+        }
+        Collections.shuffle(filtered, RANDOM);
+        return new ArrayList<>(filtered.subList(0, Math.min(count, filtered.size())));
+    }
+
+    public static PromptBundle generateFor(LivingEntity entity, int mobWinsCount, boolean isDuo) {
         ensureLoaded();
         int tier = resolveTier(entity);
         Identifier typeId = Registries.ENTITY_TYPE.getId(entity.getType());
         String pathKey = typeId.getPath();
 
-        // Check if this is a special structure boss (Padik, Beer Kiosk, Garage)
         String bossTag = getSpotBossTag(entity);
+        int maxRounds = resolveMaxRounds(tier, bossTag, isDuo);
+
         if (bossTag != null && BOSS_PROFILES.containsKey(bossTag)) {
             BossProfile bp = BOSS_PROFILES.get(bossTag);
             List<List<String>> pool = bp.disses().isEmpty()
@@ -161,8 +210,8 @@ public class BazarDictionary {
 
             List<String> wordPool = new ArrayList<>(bp.words());
             Collections.shuffle(wordPool, RANDOM);
-            List<String> chosenWords = new ArrayList<>(wordPool.subList(0, Math.min(5, wordPool.size())));
-            return new PromptBundle(tier, bp.badge(), bossTag, bp.nickname(), chosenDiss, chosenWords, bossTag);
+            List<String> chosenWords = new ArrayList<>(wordPool.subList(0, Math.min(4, wordPool.size())));
+            return new PromptBundle(tier, maxRounds, bp.badge(), bossTag, bp.nickname(), chosenDiss, chosenWords, bossTag);
         }
 
         String nickname = entity.hasCustomName() && entity.getCustomName() != null
@@ -191,9 +240,9 @@ public class BazarDictionary {
         }
         Collections.shuffle(wordPool, RANDOM);
 
-        int wordCount = Math.min(wordPool.size(), 2 + tier + Math.min(2, mobWinsCount));
+        int wordCount = Math.min(wordPool.size(), 2 + tier + Math.min(1, mobWinsCount));
         List<String> chosenWords = new ArrayList<>(wordPool.subList(0, wordCount));
-        return new PromptBundle(tier, tierBadge, pathKey, nickname, chosenDiss, chosenWords, null);
+        return new PromptBundle(tier, maxRounds, tierBadge, pathKey, nickname, chosenDiss, chosenWords, null);
     }
 
     private static int pickNonRepeatingIndex(String key, int poolSize) {

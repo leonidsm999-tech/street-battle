@@ -21,6 +21,7 @@ public class BazarProgressionManager {
         public int totalWins = 0;
         public int totalLosses = 0;
         public Map<String, Integer> mobWins = new HashMap<>();
+        public String hiredKryshaTag = ""; // e.g., "bazar_boss_kiosk", "bazar_boss_garage"
     }
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -70,16 +71,33 @@ public class BazarProgressionManager {
         return DATA.computeIfAbsent(playerId, id -> new PlayerProgress());
     }
 
+    public static void setHiredKrysha(UUID playerId, String bossTag) {
+        PlayerProgress p = get(playerId);
+        p.hiredKryshaTag = bossTag == null ? "" : bossTag;
+        save();
+    }
+
+    public static String consumeHiredKrysha(UUID playerId) {
+        PlayerProgress p = get(playerId);
+        if (p.hiredKryshaTag != null && !p.hiredKryshaTag.isBlank()) {
+            String tag = p.hiredKryshaTag;
+            p.hiredKryshaTag = "";
+            save();
+            return tag;
+        }
+        return null;
+    }
+
     public static int getMobWins(UUID playerId, String mobTypeKey) {
         return get(playerId).mobWins.getOrDefault(mobTypeKey, 0);
     }
 
     public static int getRequiredWinsForTier(int tier) {
         return switch (tier) {
-            case 1 -> 3; // Мирные: 3 победы -> боятся тебя
-            case 2 -> 3; // Обычные враги: 3 победы
-            case 3 -> 2; // Опасные (крипер, эндермен): 2 победы
-            case 4 -> 1; // Боссы (Дракон, Визер, Варден): 1 победа
+            case 1 -> 3;
+            case 2 -> 3;
+            case 3 -> 2;
+            case 4 -> 1;
             default -> 3;
         };
     }
@@ -130,7 +148,7 @@ public class BazarProgressionManager {
             xpGained = 25 + (tier * 15) + (score / 4);
         } else {
             p.totalLosses++;
-            xpGained = Math.max(5, score / 10); // consolation street experience
+            xpGained = Math.max(5, score / 10);
         }
 
         p.respectXp += xpGained;
