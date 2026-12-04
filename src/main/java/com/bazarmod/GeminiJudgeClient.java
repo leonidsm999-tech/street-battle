@@ -473,31 +473,31 @@ public class GeminiJudgeClient {
                         ? verdictJson.get("mob_reaction").getAsString()
                         : (win ? "Всё-всё, братан, рамсы попутал, съёбываю..." : "Слабовато кукарекаешь, держи в ебало!");
 
-                List<String> nextDiss = new ArrayList<>();
+                List<String> parsedDiss = new ArrayList<>();
                 if (verdictJson.has("next_mob_diss") && verdictJson.get("next_mob_diss").isJsonArray()) {
-                    verdictJson.getAsJsonArray("next_mob_diss").forEach(el -> {
+                    for (JsonElement el : verdictJson.getAsJsonArray("next_mob_diss")) {
                         String s = el.getAsString().trim();
-                        if (!s.isEmpty()) nextDiss.add(s);
-                    });
+                        if (!s.isEmpty()) parsedDiss.add(s);
+                    }
                 }
-                if (nextDiss.isEmpty()) {
-                    nextDiss = List.of(
-                            "Ты думаешь, этими словами меня пробил, фраер?!",
-                            "Я тебя насквозь вижу, аргументы у тебя дырявые, блядь!",
-                            "Давай по существу отвечай, пока я тебя не зарыл!"
-                    );
-                }
+                List<String> nextDiss = parsedDiss.isEmpty()
+                        ? List.of(
+                                "Ты думаешь, этими словами меня пробил, фраер?!",
+                                "Я тебя насквозь вижу, аргументы у тебя дырявые, блядь!",
+                                "Давай по существу отвечай, пока я тебя не зарыл!"
+                        )
+                        : parsedDiss;
 
-                List<String> nextWords = new ArrayList<>();
+                List<String> parsedWords = new ArrayList<>();
                 if (verdictJson.has("next_prompt_words") && verdictJson.get("next_prompt_words").isJsonArray()) {
-                    verdictJson.getAsJsonArray("next_prompt_words").forEach(el -> {
+                    for (JsonElement el : verdictJson.getAsJsonArray("next_prompt_words")) {
                         String w = el.getAsString().trim();
-                        if (!w.isEmpty()) nextWords.add(w);
-                    });
+                        if (!w.isEmpty()) parsedWords.add(w);
+                    }
                 }
-                if (nextWords.size() < 3) {
-                    nextWords = BazarDictionary.pickFreshWords(null, 2, currentWords, 4);
-                }
+                List<String> nextWords = (parsedWords.size() < 3)
+                        ? BazarDictionary.pickFreshWords(null, 2, currentWords, 4)
+                        : parsedWords;
 
                 return new JudgeVerdict(win, score, tabooViolated, used, transcript, bestPunch, comment, reaction, nextDiss, nextWords);
 
