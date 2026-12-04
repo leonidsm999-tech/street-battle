@@ -267,9 +267,7 @@ public class GeminiJudgeClient {
 
         String historyBlock = conversationHistory.isEmpty()
                 ? "Это 1-й раунд стрелки, предыдущих реплик ещё не было."
-                : "История предыдущих раундов этой стрелки:
-" + String.join("
-", conversationHistory);
+                : "История предыдущих раундов этой стрелки:\n" + String.join("\n", conversationHistory);
 
         String duoContext = isDuo
                 ? "Это ДУО-БАТТЛ (двое кентов против моба). В этом раунде слово держит: " + speakerName + "."
