@@ -489,7 +489,7 @@ public class GeminiJudgeClient {
                 JsonObject genConfig = new JsonObject();
                 genConfig.addProperty("responseMimeType", "application/json");
                 genConfig.addProperty("temperature", 0.9);
-                genConfig.addProperty("maxOutputTokens", 350);
+                genConfig.addProperty("maxOutputTokens", 1200);
                 genConfig.add("thinkingConfig", thinkingConfig);
 
                 JsonObject requestBody = new JsonObject();
@@ -547,7 +547,13 @@ public class GeminiJudgeClient {
                         .get("text").getAsString();
 
                 rawText = stripMarkdownFences(rawText);
-                JsonObject verdictJson = JsonParser.parseString(rawText).getAsJsonObject();
+                JsonObject verdictJson;
+                try {
+                    verdictJson = JsonParser.parseString(rawText).getAsJsonObject();
+                } catch (Exception parseEx) {
+                    BazarMod.LOGGER.warn("Truncated/malformed JSON from Gemini, attempting auto-repair: {}", parseEx.getMessage());
+                    verdictJson = JsonParser.parseString(repairTruncatedJson(rawText)).getAsJsonObject();
+                }
 
                 int score = verdictJson.has("score") ? verdictJson.get("score").getAsInt() : 0;
                 boolean tabooViolated = verdictJson.has("taboo_violated") && verdictJson.get("taboo_violated").getAsBoolean();
@@ -803,6 +809,63 @@ public class GeminiJudgeClient {
             }
         }
         return result;
+    }
+
+    private static String repairTruncatedJson(String raw) {
+        if (raw == null || raw.isBlank()) return "{}";
+        String s = raw.trim();
+        int firstBrace = s.indexOf('{');
+        if (firstBrace > 0) {
+            s = s.substring(firstBrace);
+        }
+
+        boolean inString = false;
+        boolean escaped = false;
+        Deque<Character> stack = new ArrayDeque<>();
+
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+            } else {
+                if (c == '"') {
+                    inString = true;
+                } else if (c == '{') {
+                    stack.push('}');
+                } else if (c == '[') {
+                    stack.push(']');
+                } else if ((c == '}' || c == ']') && !stack.isEmpty() && stack.peek() == c) {
+                    stack.pop();
+                }
+            }
+        }
+
+        StringBuilder sb = new StringBuilder(s);
+        if (escaped) {
+            sb.setLength(sb.length() - 1);
+        }
+        if (inString) {
+            sb.append('"');
+        }
+        // Remove trailing comma or colon before closing brackets
+        while (sb.length() > 0) {
+            char last = sb.charAt(sb.length() - 1);
+            if (last == ',' || last == ':' || Character.isWhitespace(last)) {
+                sb.setLength(sb.length() - 1);
+            } else {
+                break;
+            }
+        }
+        while (!stack.isEmpty()) {
+            sb.append(stack.pop());
+        }
+        return sb.toString();
     }
 
     private static String stripMarkdownFences(String text) {
