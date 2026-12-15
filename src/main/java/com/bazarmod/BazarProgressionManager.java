@@ -107,18 +107,18 @@ public class BazarProgressionManager {
     }
 
     public static String getRankTitle(int xp) {
-        if (xp >= 1000) return "Легенда Двора";
-        if (xp >= 600) return "Смотрящий";
-        if (xp >= 300) return "Авторитет";
-        if (xp >= 100) return "Ровный пацан";
+        if (xp >= 3000) return "Легенда Двора";
+        if (xp >= 1600) return "Смотрящий";
+        if (xp >= 750) return "Авторитет";
+        if (xp >= 250) return "Ровный пацан";
         return "Новичок на районе";
     }
 
     public static int getRankLevel(int xp) {
-        if (xp >= 1000) return 5;
-        if (xp >= 600) return 4;
-        if (xp >= 300) return 3;
-        if (xp >= 100) return 2;
+        if (xp >= 3000) return 5;
+        if (xp >= 1600) return 4;
+        if (xp >= 750) return 3;
+        if (xp >= 250) return 2;
         return 1;
     }
 
@@ -145,10 +145,18 @@ public class BazarProgressionManager {
             p.totalWins++;
             newMobWins = prevMobWins + 1;
             p.mobWins.put(mobTypeKey, newMobWins);
-            xpGained = 25 + (tier * 15) + (score / 4);
+            int baseTierXp = switch (tier) {
+                case 1 -> 8;   // Мирняк (свинья, корова, овца): ~13-18 XP за победу
+                case 2 -> 18;  // Обычные мобы (зомби, скелет): ~25-33 XP
+                case 3 -> 38;  // Опасные / подмога (крипер, эндермен, ведьма): ~48-60 XP
+                case 4 -> 75;  // Боссы точек и сюжетные боссы: ~85-110 XP
+                default -> 12;
+            };
+            int styleBonus = Math.max(0, (score - 50) / 5);
+            xpGained = baseTierXp + styleBonus;
         } else {
             p.totalLosses++;
-            xpGained = Math.max(5, score / 10);
+            xpGained = 0; // За поражение авторитет не капает
         }
 
         p.respectXp += xpGained;
@@ -175,7 +183,7 @@ public class BazarProgressionManager {
         int reqWins = getRequiredWinsForTier(tier);
         int curMobWins = p.mobWins.getOrDefault(mobTypeKey, 0);
 
-        int xpGained = 15;
+        int xpGained = 8;
         p.respectXp += xpGained;
         String newRank = getRankTitle(p.respectXp);
         boolean rankUp = !oldRank.equals(newRank);

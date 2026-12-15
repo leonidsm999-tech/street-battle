@@ -597,16 +597,13 @@ public class BazarMod implements ModInitializer {
                             world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, specLiving.getX(), specLiving.getEyeY() + 0.3, specLiving.getZ(), 8, 0.3, 0.3, 0.3, 0.02);
 
                             List<String> cheers = List.of(
-                                    "Красава, по фактам уделал! Держи семки!",
-                                    "Вот это базар! Весь район за тебя!",
-                                    "Жёстко разложил, моб аж поплыл!"
+                                    "«Красава, чисто по фактам уделал! Держи семки!»",
+                                    "«Вот это базар! Весь район за тебя топит!»",
+                                    "«Ооо, жёстко разложил, моб аж поплыл!»"
                             );
-                            String shoutBanner = "🗣 " + specLiving.getName().getString() + ": " + cheers.get(rng.nextInt(cheers.size()));
-                            ServerPlayNetworking.send(player, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, shoutBanner));
-                            ServerPlayerEntity helperCheer = session.helperPlayerId != null ? server.getPlayerManager().getPlayer(session.helperPlayerId) : null;
-                            if (helperCheer != null) {
-                                ServerPlayNetworking.send(helperCheer, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, shoutBanner));
-                            }
+                            player.sendMessage(Text.literal("🗣 ")
+                                    .append(specLiving.getName().copy())
+                                    .append(Text.literal(": " + cheers.get(rng.nextInt(cheers.size()))).formatted(Formatting.GREEN)), false);
                         } else if (session.supportGauge <= 0.34f) {
                             // Spectator boos and throws snowballs/eggs at the losing player!
                             Vec3d dir = player.getEyePos().subtract(specLiving.getEyePos()).normalize();
@@ -622,16 +619,13 @@ public class BazarMod implements ModInitializer {
                             world.spawnParticles(ParticleTypes.ANGRY_VILLAGER, specLiving.getX(), specLiving.getEyeY() + 0.3, specLiving.getZ(), 8, 0.3, 0.3, 0.3, 0.02);
 
                             List<String> boos = List.of(
-                                    "Фууу, порожняк гонишь! Сливайся!",
-                                    "Слабовато, фраер, толпа не верит!",
-                                    "Моб тебя по фактам закапывает!"
+                                    "«Фууу, порожняк гонишь! Сливайся!»",
+                                    "«Слабовато, фраер, толпа не верит!»",
+                                    "«Тебя моб по фактам закапывает, проснись!»"
                             );
-                            String booBanner = "🗣 " + specLiving.getName().getString() + ": " + boos.get(rng.nextInt(boos.size()));
-                            ServerPlayNetworking.send(player, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, booBanner));
-                            ServerPlayerEntity helperBoo = session.helperPlayerId != null ? server.getPlayerManager().getPlayer(session.helperPlayerId) : null;
-                            if (helperBoo != null) {
-                                ServerPlayNetworking.send(helperBoo, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, booBanner));
-                            }
+                            player.sendMessage(Text.literal("🗣 ")
+                                    .append(specLiving.getName().copy())
+                                    .append(Text.literal(": " + boos.get(rng.nextInt(boos.size()))).formatted(Formatting.RED)), false);
                         }
                     }
                 }
@@ -784,11 +778,11 @@ public class BazarMod implements ModInitializer {
 
         if (primary != null) {
             ServerPlayNetworking.send(primary, new BazarNetworking.StopMusicPayload(true));
-            primary.sendMessage(Text.literal("⏳ Братки думают, пока ждёшь — Смотрящий считает расклад (" + session.currentRound + "/" + session.maxRounds + ")...").formatted(Formatting.GOLD), true);
+            primary.sendMessage(Text.literal("⏳ Смотрящий оценивает раунд " + session.currentRound + "/" + session.maxRounds + "...").formatted(Formatting.GOLD), true);
         }
         if (helper != null) {
             ServerPlayNetworking.send(helper, new BazarNetworking.StopMusicPayload(true));
-            helper.sendMessage(Text.literal("⏳ Братки думают, пока ждёшь — Смотрящий считает расклад (" + session.currentRound + "/" + session.maxRounds + ")...").formatted(Formatting.GOLD), true);
+            helper.sendMessage(Text.literal("⏳ Смотрящий оценивает раунд " + session.currentRound + "/" + session.maxRounds + "...").formatted(Formatting.GOLD), true);
         }
 
         String fullDiss = String.join(" ", session.mobDissLines);
@@ -1553,7 +1547,7 @@ public class BazarMod implements ModInitializer {
 
         if (isDraw) {
             for (ServerPlayerEntity p : participants) {
-                p.sendMessage(Text.literal("🤝 НИЧЬЯ! Базар ровный — разошлись миром с взаимным уважением (+15 XP).")
+                p.sendMessage(Text.literal("🤝 НИЧЬЯ! Базар ровный — разошлись миром с взаимным уважением (+8 XP).")
                         .formatted(Formatting.GOLD, Formatting.BOLD), false);
             }
             world.playSound(null, primary.getBlockPos(), SoundEvents.ENTITY_EXPERIENCE_ORB_PICKUP, SoundCategory.PLAYERS, 1.0f, 1.0f);
