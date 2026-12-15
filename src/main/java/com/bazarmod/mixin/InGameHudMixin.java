@@ -38,4 +38,11 @@ public class InGameHudMixin {
             ci.cancel();
         }
     }
+
+    @Inject(method = "renderChat", at = @At("HEAD"), cancellable = true)
+    private void bazarmod$hideChatDuringBattle(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
+        if (BazarModClient.shouldHideChatHud()) {
+            ci.cancel();
+        }
+    }
 }

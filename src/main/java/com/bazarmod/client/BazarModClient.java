@@ -98,6 +98,12 @@ public class BazarModClient implements ClientModInitializer {
                 || phase == BattlePhase.EVALUATING;
     }
 
+    public static boolean shouldHideChatHud() {
+        if (!isBattleHudActive()) return false;
+        MinecraftClient mc = MinecraftClient.getInstance();
+        return mc == null || mc.currentScreen == null;
+    }
+
     @Override
     public void onInitializeClient() {
         joinBattleKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
@@ -869,6 +875,7 @@ public class BazarModClient implements ClientModInitializer {
             // --- BOTTOM: NOKIA SMS / T9 VOICE RECORDER LCD ---
             int botW = Math.min(screenW - 92, 404);
             int botX = centerX - botW / 2;
+            int bottomLift = (client.currentScreen != null) ? 26 : 8;
 
             if (isMobTurn) {
                 double mobProg = Math.min(0.999, (double) (now - phaseStartMs) / totalPhaseMs);
@@ -879,7 +886,7 @@ public class BazarModClient implements ClientModInitializer {
                 List<OrderedText> subLines = tr.wrapLines(Text.literal(currentLine), botW - 24);
                 int subCount = Math.min(3, Math.max(1, subLines.size()));
                 int botH = 31 + subCount * 11;
-                int botY = screenH - botH - 7;
+                int botY = screenH - botH - bottomLift;
 
                 drawNokiaCompactFrame(ctx, botX, botY, botW, botH, NOKIA_LCD_BG, 0xFFFF5252);
 
@@ -912,7 +919,7 @@ public class BazarModClient implements ClientModInitializer {
                 drawLcdCentered(ctx, tr, "Слушай предъяву • Готовь ответ", centerX, softY, NOKIA_INK_MID);
             } else {
                 int botH = 56;
-                int botY = screenH - botH - 7;
+                int botY = screenH - botH - bottomLift;
                 drawNokiaCompactFrame(ctx, botX, botY, botW, botH, NOKIA_LCD_BG, isMyTurn ? NOKIA_SILVER_PLATE : 0xFF69F0AE);
 
                 // Top SMS quote strip
