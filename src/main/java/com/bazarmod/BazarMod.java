@@ -889,8 +889,12 @@ public class BazarMod implements ModInitializer {
                         session.spectatorIds.add(golem.getUuid());
                     }
                     rw.playSound(null, primaryForRaid.getBlockPos(), SoundEvents.BLOCK_BELL_USE, SoundCategory.HOSTILE, 1.4f, 0.85f);
-                    primaryForRaid.sendMessage(Text.literal("🚨 ОБЛАВА НА РАЙОНЕ! В спор ворвался Железный Вышибала — отмазывайся сразу от двоих!")
-                            .formatted(Formatting.RED, Formatting.BOLD), false);
+                    String raidBanner = "🚨 ОБЛАВА НА РАЙОНЕ! Ворвался Железный Вышибала — отмазывайся от двоих!";
+                    ServerPlayNetworking.send(primaryForRaid, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, raidBanner));
+                    ServerPlayerEntity raidHelper = session.helperPlayerId != null ? server.getPlayerManager().getPlayer(session.helperPlayerId) : null;
+                    if (raidHelper != null) {
+                        ServerPlayNetworking.send(raidHelper, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, raidBanner));
+                    }
 
                     nextDiss = List.of(
                             "🚨 СТОЯТЬ, ОБЛАВА! Чё за ночной шум и крики на весь район?!",
@@ -919,6 +923,14 @@ public class BazarMod implements ModInitializer {
                 session.supportGauge = Math.min(0.90f, session.supportGauge + 0.15f);
                 String kryshaName = getKryshaDisplayName(session.hiredKryshaTag);
                 kryshaPrefix = "🛡 Твоя крыша (" + kryshaName + ") вписалась (+15% поддержки)! ";
+                String kryshaBanner = "🛡 Твоя крыша (" + kryshaName + ") вписалась за тебя (+15% поддержки)!";
+                if (primaryForRaid != null) {
+                    ServerPlayNetworking.send(primaryForRaid, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, kryshaBanner));
+                }
+                ServerPlayerEntity kryshaHelper = session.helperPlayerId != null ? server.getPlayerManager().getPlayer(session.helperPlayerId) : null;
+                if (kryshaHelper != null) {
+                    ServerPlayNetworking.send(kryshaHelper, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, kryshaBanner));
+                }
             }
 
             // Roll a Street Rule modifier for the new round!

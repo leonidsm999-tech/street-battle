@@ -67,6 +67,57 @@ public class BazarModClient implements ClientModInitializer {
     private static String nudgeBannerText = "";
     private static long nudgeBannerExpireMs = 0L;
 
+    // Prominent visual Event Toast Card (Nokia 3310 style)
+    private static String eventToastTitle = "";
+    private static String eventToastBody = "";
+    private static int eventToastAccent = 0xFFFFD54F;
+    private static long eventToastStartMs = 0L;
+    private static long eventToastExpireMs = 0L;
+
+    private static void triggerEventToast(String title, String body, int accentColor, long durationMs) {
+        long now = System.currentTimeMillis();
+        eventToastTitle = title == null ? "" : title;
+        eventToastBody = body == null ? "" : body;
+        eventToastAccent = accentColor;
+        eventToastStartMs = now;
+        eventToastExpireMs = now + durationMs;
+    }
+
+    private static void triggerEventFromText(String rawText) {
+        if (rawText == null || rawText.isBlank()) return;
+        String clean = stripFormattingCodes(rawText);
+        if (clean.contains("ОБЛАВА")) {
+            triggerEventToast("🚨 ОБЛАВА НА РАЙОНЕ!", clean, 0xFFFF5252, 4600L);
+        } else if (clean.contains("крыша") || clean.contains("Крыша")) {
+            triggerEventToast("🛡 КРЫША ВПИСАЛАСЬ!", clean, 0xFF55FFFF, 4200L);
+        } else if (clean.contains("Занос в общак")) {
+            triggerEventToast("💰 ЗАНОС В ОБЩАК (+15)", clean, 0xFF69F0AE, 3800L);
+        } else if (clean.contains("Позорная взятка")) {
+            triggerEventToast("💩 ПОЗОРНАЯ ВЗЯТКА (-15)", clean, 0xFFFF5252, 4000L);
+        } else if (clean.contains("перекур")) {
+            triggerEventToast("🚬 ПЕРЕКУР НА ТОЧКЕ (+8%)", clean, 0xFF81C784, 3200L);
+        } else if (clean.contains("Звонок от") || clean.contains("Вызов от")) {
+            triggerEventToast("☎ ВХОДЯЩИЙ ВЫЗОВ NOKIA", clean, 0xFFFFAB40, 3400L);
+        } else if (clean.startsWith("🗣")) {
+            boolean negative = clean.contains("Фууу") || clean.contains("Слабовато") || clean.contains("закапывает");
+            triggerEventToast(negative ? "👎 ТОЛПА ОСВИСТЫВАЕТ" : "🔥 ТОЛПА ТОПИТ ЗА ТЕБЯ", clean.substring(1).trim(), negative ? 0xFFFF6E40 : 0xFF69F0AE, 3200L);
+        } else {
+            triggerEventToast("⚡ СОБЫТИЕ НА СТРЕЛКЕ", clean, 0xFFFFD54F, 3500L);
+        }
+    }
+
+    private static void triggerRuleEventToast(String ruleId, String ruleTitle, String tabooWord) {
+        if (ruleId == null || "NORMAL".equals(ruleId) || ruleTitle == null || ruleTitle.isBlank()) return;
+        switch (ruleId) {
+            case "BLITZ" -> triggerEventToast("⚡ ОСОБОЕ ПРАВИЛО: БЛИЦ!", "Всего 7 секунд на ответ • Множитель шкалы x1.5!", 0xFFFFD54F, 4200L);
+            case "TABOO" -> triggerEventToast("🚫 ЗАПРЕТНОЕ СЛОВО (ТАБУ)!", "НЕ ГОВОРИ «" + tabooWord.toUpperCase(Locale.ROOT) + "» — иначе штраф -25 баллов!", 0xFFFF5252, 4500L);
+            case "T9_GLITCH" -> triggerEventToast("📱 СЛОМАННЫЙ ТЕЛЕФОН (T9)!", "Nokia коверкает слова в СМС — моб будет угорать!", 0xFF40C4FF, 4300L);
+            case "FREESTYLE" -> triggerEventToast("🎤 ЧИСТЫЙ ФРИСТАЙЛ!", "Суфлёр отключён — импровизируй без подсказок!", 0xFFB388FF, 4000L);
+            case "GEAR_ROAST" -> triggerEventToast("👕 СПРОС ЗА ШМОТ!", "Моб придрался к твоей броне и луту — отбей наезд!", 0xFFFFAB40, 4200L);
+            default -> triggerEventToast("⚡ ПРАВИЛО РАУНДА", stripFormattingCodes(ruleTitle), 0xFFFFD54F, 3800L);
+        }
+    }
+
     private static int mobCurWins = 0;
     private static int mobReqWins = 3;
     private static String playerRank = "Новичок на районе";
@@ -203,6 +254,7 @@ public class BazarModClient implements ClientModInitializer {
                     BattleMusicSoundInstance.stopIncomingCallRingtone(client);
                     nudgeBannerText = "📵 Вызов от «" + incomingCallCaller + "» сброшен вовремя!";
                     nudgeBannerExpireMs = System.currentTimeMillis() + 2500L;
+                    triggerEventToast("📵 ВЫЗОВ СБРОШЕН!", "Ты вовремя отбил звонок от «" + incomingCallCaller + "»", 0xFF69F0AE, 2600L);
                     client.getSoundManager().play(net.minecraft.client.sound.PositionedSoundInstance.master(
                             net.minecraft.sound.SoundEvents.UI_BUTTON_CLICK.value(), 1.2f, 0.8f));
                 }
@@ -277,10 +329,13 @@ public class BazarModClient implements ClientModInitializer {
                 currentRuleId = payload.ruleId();
                 currentRuleTitle = payload.ruleTitle();
                 currentTabooWord = payload.tabooWord();
+                triggerRuleEventToast(currentRuleId, currentRuleTitle, currentTabooWord);
                 playerStateTag = payload.playerStateTag();
                 playerStateLabel = payload.playerStateLabel();
                 interRoundJudgeNote = "";
                 nudgeBannerText = "";
+                eventToastExpireMs = 0L;
+                triggerRuleEventToast(currentRuleId, currentRuleTitle, currentTabooWord);
 
                 mobCurWins = payload.mobCurrentWins();
                 mobReqWins = payload.mobRequiredWins();
@@ -338,6 +393,7 @@ public class BazarModClient implements ClientModInitializer {
                     spectatorSupportBase = payload.newSupportGauge();
                     nudgeBannerText = payload.bannerText();
                     nudgeBannerExpireMs = System.currentTimeMillis() + 3500L;
+                    triggerEventFromText(payload.bannerText());
                 }
             });
         });
@@ -861,6 +917,38 @@ public class BazarModClient implements ClientModInitializer {
 
             // --- RIGHT SIDE: NOKIA SIGNAL / RESPECT TOWER ---
             updateAndRenderSpectatorSupportGauge(ctx, tr, screenW, screenH, now, isMobTurn);
+
+            // --- PROMINENT NOKIA EVENT POPUP CARD (RULES, RAIDS, BRIBES, KRYSHA, CROWD) ---
+            if (!incomingCallActive && !eventToastTitle.isEmpty() && now < eventToastExpireMs) {
+                long elapsed = now - eventToastStartMs;
+                long left = eventToastExpireMs - now;
+                double slideIn = Math.min(1.0, elapsed / 220.0);
+                double slideOut = left < 260L ? Math.max(0.0, left / 260.0) : 1.0;
+                double ease = (1.0 - Math.pow(1.0 - slideIn, 3.0)) * slideOut;
+
+                int toastW = Math.min(screenW - 88, 340);
+                List<OrderedText> bodyLines = tr.wrapLines(Text.literal(eventToastBody), toastW - 18);
+                int lineCount = Math.min(2, Math.max(1, bodyLines.size()));
+                int toastH = 20 + lineCount * 10;
+
+                int targetY = 6 + topH + 6;
+                int animY = (int) (targetY - (1.0 - ease) * 14);
+                int tx = centerX - toastW / 2;
+
+                boolean flashHeader = elapsed < 650L && ((now / 110L) % 2L == 0L);
+                drawNokiaCompactFrame(ctx, tx, animY, toastW, toastH, NOKIA_LCD_SOLID, eventToastAccent);
+
+                int hdrBg = flashHeader ? eventToastAccent : NOKIA_INK;
+                int hdrFg = flashHeader ? NOKIA_INK : NOKIA_LCD_SOLID;
+                ctx.fill(tx, animY, tx + toastW, animY + 11, hdrBg);
+                drawLcdCentered(ctx, tr, eventToastTitle, centerX, animY + 2, hdrFg);
+
+                int by = animY + 14;
+                for (int i = 0; i < lineCount; i++) {
+                    drawLcdCenteredOrdered(ctx, tr, bodyLines.get(i), centerX, by, NOKIA_INK);
+                    by += 10;
+                }
+            }
 
             // --- CENTER ALERT: INCOMING CALL ON NOKIA ("Мама / Брательник звонит!") ---
             if (incomingCallActive) {
