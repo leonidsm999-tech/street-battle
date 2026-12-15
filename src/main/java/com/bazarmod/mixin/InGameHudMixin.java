@@ -39,6 +39,13 @@ public class InGameHudMixin {
         }
     }
 
+    @Inject(method = "renderExperienceLevel", at = @At("HEAD"), cancellable = true)
+    private void bazarmod$hideExpLevelDuringBattle(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
+        if (BazarModClient.isBattleHudActive()) {
+            ci.cancel();
+        }
+    }
+
     @Inject(method = "renderChat", at = @At("HEAD"), cancellable = true)
     private void bazarmod$hideChatDuringBattle(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
         if (BazarModClient.shouldHideChatHud()) {
