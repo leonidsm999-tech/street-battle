@@ -784,11 +784,11 @@ public class BazarMod implements ModInitializer {
 
         if (primary != null) {
             ServerPlayNetworking.send(primary, new BazarNetworking.StopMusicPayload(true));
-            primary.sendMessage(Text.literal("⏳ Смотрящий оценивает раунд " + session.currentRound + "/" + session.maxRounds + "...").formatted(Formatting.GOLD), true);
+            primary.sendMessage(Text.literal("⏳ Братки думают, пока ждёшь — Смотрящий считает расклад (" + session.currentRound + "/" + session.maxRounds + ")...").formatted(Formatting.GOLD), true);
         }
         if (helper != null) {
             ServerPlayNetworking.send(helper, new BazarNetworking.StopMusicPayload(true));
-            helper.sendMessage(Text.literal("⏳ Смотрящий оценивает раунд " + session.currentRound + "/" + session.maxRounds + "...").formatted(Formatting.GOLD), true);
+            helper.sendMessage(Text.literal("⏳ Братки думают, пока ждёшь — Смотрящий считает расклад (" + session.currentRound + "/" + session.maxRounds + ")...").formatted(Formatting.GOLD), true);
         }
 
         String fullDiss = String.join(" ", session.mobDissLines);

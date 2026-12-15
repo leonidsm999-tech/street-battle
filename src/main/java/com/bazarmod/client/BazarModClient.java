@@ -962,17 +962,17 @@ public class BazarModClient implements ClientModInitializer {
         }
 
         // =========================================================================
-        // 4. NOKIA EVALUATING DIALOG
+        // 4. NOKIA EVALUATING DIALOG ("БРАТКИ ДУМАЮТ, ПОКА ЖДЁШЬ")
         // =========================================================================
         if (phase == BattlePhase.EVALUATING) {
-            int boxW = 296;
-            int boxH = 40;
+            int boxW = 316;
+            int boxH = 42;
             int bx = centerX - boxW / 2;
             int by = screenH - boxH - 12;
             drawNokiaCompactFrame(ctx, bx, by, boxW, boxH, NOKIA_LCD_BG, 0xFFFFD54F);
 
             ctx.fill(bx, by, bx + boxW, by + 11, NOKIA_INK);
-            drawLcdCentered(ctx, tr, "⌛ СМОТРЯЩИЙ СЧИТАЕТ БАЛЛЫ (" + currentRound + "/" + maxRounds + ")", centerX, by + 2, NOKIA_LCD_SOLID);
+            drawLcdCentered(ctx, tr, "⌛ БРАТКИ ДУМАЮТ, ПОКА ЖДЁШЬ (" + currentRound + "/" + maxRounds + ")", centerX, by + 2, NOKIA_LCD_SOLID);
 
             int blocks = 12;
             int bW = 14;
@@ -986,7 +986,15 @@ public class BazarModClient implements ClientModInitializer {
                 ctx.fill(xPos, by + 17, xPos + bW, by + 23, lit ? NOKIA_INK : NOKIA_LCD_ALT);
                 ctx.drawBorder(xPos, by + 17, bW, 6, NOKIA_INK_MID);
             }
-            drawLcdCentered(ctx, tr, "Анализ смысла и подготовка ответки...", centerX, by + 28, NOKIA_INK_MID);
+
+            List<String> waitPhrases = List.of(
+                    "Смотрящий перетирает с пацанами за твой базар...",
+                    "Братки чешут репу — прикидывают расклад...",
+                    "Пацаны на районе решают, кто тут вывез...",
+                    "Смотрящий сверяет твои слова по понятиям..."
+            );
+            String waitLine = waitPhrases.get((int) ((now / 1400L) % waitPhrases.size()));
+            drawLcdCentered(ctx, tr, waitLine, centerX, by + 29, NOKIA_INK_MID);
             return;
         }
 
@@ -994,8 +1002,8 @@ public class BazarModClient implements ClientModInitializer {
         // 5. NOKIA 3310 POST-BATTLE SMS REPORT HANDSET
         // =========================================================================
         if (phase == BattlePhase.VERDICT && lastVerdict != null) {
-            int boxW = Math.min(screenW - 32, 420);
-            int boxH = 168;
+            int boxW = Math.min(screenW - 32, 428);
+            int boxH = 178;
             int x1 = centerX - boxW / 2;
             int y1 = centerY - boxH / 2 - 2;
 
@@ -1010,17 +1018,29 @@ public class BazarModClient implements ClientModInitializer {
             int lcdTop = y1 + 3;
             drawNokiaSignalBars(ctx, x1 + 6, lcdTop + 2, NOKIA_INK);
             String statusLabel = lastVerdict.win()
-                    ? "ПОБЕДА В БАЗАРЕ"
-                    : (isDraw ? "НИЧЬЯ • РОВНЫЙ БАЗАР" : "ТЕБЯ ПЕРЕБАЗАРИЛИ");
+                    ? "ПОБЕДА • ВЫВЕЗ БАЗАР"
+                    : (isDraw ? "НИЧЬЯ • РАЗОШЛИСЬ МИРОМ" : "СЛИВ • ТЕБЯ ПЕРЕБАЗАРИЛИ");
             String header = statusLabel + " | " + lastVerdict.score() + "/100 (+" + lastVerdict.xpGained() + " XP)";
             drawLcdCentered(ctx, tr, header, centerX, lcdTop + 2, NOKIA_INK);
             drawNokiaBatteryIcon(ctx, x1 + boxW - 20, lcdTop + 2, 4, NOKIA_INK);
             ctx.fill(x1 + 3, lcdTop + 12, x1 + boxW - 3, lcdTop + 13, NOKIA_INK);
 
+            // Bold street verdict banner strip
+            String streetStamp = lastVerdict.win()
+                    ? (lastVerdict.score() >= 80
+                        ? "★ КРАСАВА! РАЗНЁС ПО ПОНЯТИЯМ — РАЙОН АПЛОДИРУЕТ ★"
+                        : "★ БАЗАР ВЫВЕЗЕН! МОБ СДУЛСЯ И СЪЁБЫВАЕТ С ТОЧКИ ★")
+                    : (isDraw
+                        ? "🤝 РОВНЫЙ БАЗАР — ОБА НЕ СДАЛИСЬ, РАЗОШЛИСЬ НА УВАЖЕНИИ"
+                        : (lastVerdict.score() <= 25
+                            ? "💀 ПОЛНЫЙ ЗАШКВАР! НЕ ВЫВЕЗ ДАЖЕ ЗА ДВОР ПОЯСНИТЬ"
+                            : "✖ НЕ ДОЖАЛ! БАЗАР НЕ ВЫВЕЗЕН — ЛОВИ ОТВЕТКУ"));
+            drawInvertedLcdTag(ctx, tr, streetStamp, centerX, lcdTop + 16, NOKIA_INK, NOKIA_LCD_SOLID);
+
             String progLine = "Ранг: " + stripFormattingCodes(lastVerdict.rankTitle())
                     + " | Против " + stripFormattingCodes(currentMobName) + ": " + lastVerdict.mobWinsAfter() + "/" + lastVerdict.mobWinsRequired()
                     + (lastVerdict.newlyDominated() ? " [БОИТСЯ!]" : "");
-            drawLcdCentered(ctx, tr, progLine, centerX, lcdTop + 16, NOKIA_INK);
+            drawLcdCentered(ctx, tr, progLine, centerX, lcdTop + 28, NOKIA_INK);
 
             Set<String> usedLower = new HashSet<>();
             for (String w : lastVerdict.usedWords()) {
@@ -1031,10 +1051,10 @@ public class BazarModClient implements ClientModInitializer {
                 boolean hit = usedLower.stream().anyMatch(u -> u.contains(pw.toLowerCase(Locale.ROOT)) || pw.toLowerCase(Locale.ROOT).contains(u));
                 wordStatus.append(hit ? "[+" + pw + "] " : "[-" + pw + "] ");
             }
-            drawLcdCentered(ctx, tr, wordStatus.toString().trim(), centerX, lcdTop + 27, NOKIA_INK_MID);
-            ctx.fill(x1 + 3, lcdTop + 38, x1 + boxW - 3, lcdTop + 39, NOKIA_INK_MID);
+            drawLcdCentered(ctx, tr, wordStatus.toString().trim(), centerX, lcdTop + 39, NOKIA_INK_MID);
+            ctx.fill(x1 + 3, lcdTop + 50, x1 + boxW - 3, lcdTop + 51, NOKIA_INK_MID);
 
-            int curY = lcdTop + 42;
+            int curY = lcdTop + 54;
             List<OrderedText> punchLines = tr.wrapLines(Text.literal("Панч: " + stripFormattingCodes(lastVerdict.bestPunch())), boxW - 16);
             for (int i = 0; i < Math.min(2, punchLines.size()); i++) {
                 drawLcdCenteredOrdered(ctx, tr, punchLines.get(i), centerX, curY, NOKIA_INK);
