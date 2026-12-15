@@ -12,13 +12,20 @@ import java.util.Locale;
 import java.util.Set;
 
 public class BazarHistoryScreen extends Screen {
+    private static final int NOKIA_BEZEL_DARK  = 0xFF222630;
+    private static final int NOKIA_BEZEL_RIM   = 0xFF8B95A5;
+    private static final int NOKIA_LCD_BG      = 0xF29BBC0F;
+    private static final int NOKIA_LCD_ALT     = 0xFF8BAC0F;
+    private static final int NOKIA_INK         = 0xFF0F380F;
+    private static final int NOKIA_INK_MID     = 0xFF306230;
+
     private final Screen parent;
     private int selectedIndex = 0;
     private int listScrollOffset = 0;
     private int detailScrollOffset = 0;
 
     public BazarHistoryScreen(Screen parent) {
-        super(Text.literal("История стрелок и разборы Смотрящего"));
+        super(Text.literal("Журнал вызовов и СМС-архив (Nokia 3310)"));
         this.parent = parent;
     }
 
@@ -27,21 +34,21 @@ public class BazarHistoryScreen extends Screen {
         BattleHistoryManager.ensureLoaded();
 
         int bottomY = this.height - 28;
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("⚙ Настройки мода"), btn -> {
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("⚙ Меню Nokia"), btn -> {
             if (this.client != null) {
                 this.client.setScreen(new BazarConfigScreen(this));
             }
-        }).dimensions(14, bottomY, 125, 20).build());
+        }).dimensions(18, bottomY, 118, 20).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("🗑 Очистить историю"), btn -> {
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("🗑 Очистить СМС"), btn -> {
             BattleHistoryManager.clearHistory();
             selectedIndex = 0;
             listScrollOffset = 0;
             detailScrollOffset = 0;
-        }).dimensions(145, bottomY, 130, 20).build());
+        }).dimensions(142, bottomY, 122, 20).build());
 
-        this.addDrawableChild(ButtonWidget.builder(Text.literal("Закрыть"), btn -> close())
-                .dimensions(this.width - 94, bottomY, 80, 20)
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("Назад"), btn -> close())
+                .dimensions(this.width - 98, bottomY, 80, 20)
                 .build());
     }
 
@@ -51,10 +58,10 @@ public class BazarHistoryScreen extends Screen {
             return true;
         }
         List<BattleHistoryManager.BattleRecord> records = BattleHistoryManager.getRecords();
-        int leftPanelX = 14;
+        int leftPanelX = 18;
         int leftPanelW = Math.min(185, this.width / 3);
-        int topY = 30;
-        int panelH = this.height - 66;
+        int topY = 32;
+        int panelH = this.height - 68;
 
         if (mouseX >= leftPanelX && mouseX <= leftPanelX + leftPanelW && mouseY >= topY && mouseY <= topY + panelH) {
             int rowH = 30;
@@ -75,7 +82,7 @@ public class BazarHistoryScreen extends Screen {
         int leftPanelW = Math.min(185, this.width / 3);
         int delta = verticalAmount > 0 ? -1 : 1;
 
-        if (mouseX <= 14 + leftPanelW) {
+        if (mouseX <= 18 + leftPanelW) {
             int maxScroll = Math.max(0, records.size() - 6);
             listScrollOffset = Math.max(0, Math.min(maxScroll, listScrollOffset + delta));
         } else {
@@ -84,45 +91,52 @@ public class BazarHistoryScreen extends Screen {
         return true;
     }
 
+    private String clean(String s) {
+        return s == null ? "" : s.replaceAll("§.", "");
+    }
+
     @Override
     public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
         super.render(ctx, mouseX, mouseY, delta);
 
         int centerX = this.width / 2;
+
+        // Outer Nokia phone casing
+        ctx.fill(10, 6, this.width - 10, this.height - 4, NOKIA_BEZEL_DARK);
+        ctx.drawBorder(10, 6, this.width - 20, this.height - 10, NOKIA_BEZEL_RIM);
+
         ctx.drawCenteredTextWithShadow(this.textRenderer,
-                Text.literal("📜 ИСТОРИЯ ДВОРОВЫХ СТРЕЛОК И РАЗБОРЫ БАТТЛОВ"),
-                centerX, 11, 0xFFFFAA00);
+                Text.literal("NOKIA 3310  •  ЖУРНАЛ СТРЕЛОК И СМС-АРХИВ"),
+                centerX, 13, 0xFF9BBC0F);
 
         List<BattleHistoryManager.BattleRecord> records = BattleHistoryManager.getRecords();
 
-        int leftX = 14;
+        int leftX = 18;
         int leftW = Math.min(185, this.width / 3);
-        int topY = 30;
-        int panelH = this.height - 66;
+        int topY = 32;
+        int panelH = this.height - 68;
 
-        // Left Panel: List of Battles
-        ctx.fill(leftX, topY, leftX + leftW, topY + panelH, 0xCC101018);
-        ctx.drawBorder(leftX, topY, leftW, panelH, 0xFF444455);
+        // Left LCD Panel: Call Log
+        ctx.fill(leftX, topY, leftX + leftW, topY + panelH, NOKIA_LCD_BG);
+        ctx.drawBorder(leftX, topY, leftW, panelH, NOKIA_INK);
 
-        // Right Panel: Full Breakdown
-        int rightX = leftX + leftW + 10;
-        int rightW = this.width - rightX - 14;
-        ctx.fill(rightX, topY, rightX + rightW, topY + panelH, 0xCC12121A);
-        ctx.drawBorder(rightX, topY, rightW, panelH, 0xFF555566);
+        // Right LCD Panel: SMS Breakdown
+        int rightX = leftX + leftW + 8;
+        int rightW = this.width - rightX - 18;
+        ctx.fill(rightX, topY, rightX + rightW, topY + panelH, NOKIA_LCD_BG);
+        ctx.drawBorder(rightX, topY, rightW, panelH, NOKIA_INK);
 
         if (records.isEmpty()) {
-            ctx.drawCenteredTextWithShadow(this.textRenderer,
-                    Text.literal("Пока нет ни одной стрелки!"),
-                    rightX + rightW / 2, topY + panelH / 2 - 10, 0xFFAAAAAA);
-            ctx.drawCenteredTextWithShadow(this.textRenderer,
-                    Text.literal("Ударь любого моба или введи /bazar test"),
-                    rightX + rightW / 2, topY + panelH / 2 + 6, 0xFF777788);
+            String empty1 = "Журнал вызовов пуст!";
+            String empty2 = "Ударь моба или введи /bazar test";
+            ctx.drawText(this.textRenderer, Text.literal(empty1), rightX + rightW / 2 - this.textRenderer.getWidth(empty1) / 2, topY + panelH / 2 - 10, NOKIA_INK, false);
+            ctx.drawText(this.textRenderer, Text.literal(empty2), rightX + rightW / 2 - this.textRenderer.getWidth(empty2) / 2, topY + panelH / 2 + 6, NOKIA_INK_MID, false);
             return;
         }
 
         if (selectedIndex >= records.size()) selectedIndex = 0;
 
-        // Render Left List
+        // Render Left Call List
         int rowH = 30;
         int maxVisibleRows = panelH / rowH;
         for (int i = 0; i < maxVisibleRows; i++) {
@@ -133,21 +147,25 @@ public class BazarHistoryScreen extends Screen {
             int ry = topY + i * rowH;
             boolean isSelected = (idx == selectedIndex);
 
-            int bg = isSelected ? 0xFF28283A : ((i % 2 == 0) ? 0x44181822 : 0x22101018);
+            int bg = isSelected ? NOKIA_INK : ((i % 2 == 0) ? NOKIA_LCD_ALT : NOKIA_LCD_BG);
+            int fgMain = isSelected ? 0xFF9BBC0F : NOKIA_INK;
+            int fgSub = isSelected ? 0xFF8BAC0F : NOKIA_INK_MID;
+
             ctx.fill(leftX + 1, ry + 1, leftX + leftW - 1, ry + rowH - 1, bg);
-            if (isSelected) {
-                ctx.drawBorder(leftX + 1, ry + 1, leftW - 2, rowH - 2, rec.win ? 0xFF55FF55 : 0xFFFF5555);
+            ctx.fill(leftX + 1, ry + rowH - 1, leftX + leftW - 1, ry + rowH, NOKIA_INK_MID);
+
+            String badge = rec.win ? "[+] " : "[-] ";
+            String mobTitle = badge + clean(rec.mobName);
+            if (this.textRenderer.getWidth(mobTitle) > leftW - 10) {
+                mobTitle = mobTitle.substring(0, Math.max(6, Math.min(mobTitle.length(), 20))) + "..";
             }
+            ctx.drawText(this.textRenderer, Text.literal(mobTitle), leftX + 6, ry + 5, fgMain, false);
 
-            String badge = rec.win ? "§a[ПОБЕДА] " : "§c[СЛИВ] ";
-            String mobTitle = badge + "§f" + rec.mobName;
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(mobTitle), leftX + 6, ry + 5, 0xFFFFFFFF);
-
-            String sub = (rec.timestamp != null ? rec.timestamp : "") + "  |  Счёт: " + rec.score + "/100";
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(sub), leftX + 6, ry + 17, 0xFF9999AA);
+            String sub = (rec.timestamp != null ? rec.timestamp : "") + " | " + rec.score + "/100";
+            ctx.drawText(this.textRenderer, Text.literal(sub), leftX + 6, ry + 17, fgSub, false);
         }
 
-        // Render Right Breakdown Details
+        // Render Right SMS Breakdown
         BattleHistoryManager.BattleRecord sel = records.get(selectedIndex);
         int innerX = rightX + 10;
         int innerW = rightW - 20;
@@ -155,35 +173,32 @@ public class BazarHistoryScreen extends Screen {
         int maxY = topY + panelH - 8;
 
         curY = drawHeaderLine(ctx, innerX, curY, topY, maxY,
-                (sel.win ? "✅ ПОБЕДА" : "❌ ПОРАЖЕНИЕ") + " ПРОТИВ " + sel.mobName.toUpperCase(Locale.ROOT)
-                        + "  |  СЧЁТ: " + sel.score + "/100  (+" + sel.xpGained + " XP)",
-                sel.win ? 0xFF55FF55 : 0xFFFF5555);
+                (sel.win ? "ПОБЕДА: " : "СЛИВ: ") + clean(sel.mobName).toUpperCase(Locale.ROOT)
+                        + " | " + sel.score + "/100 (+" + sel.xpGained + " XP)",
+                NOKIA_INK);
 
         if (sel.rankTitle != null && !sel.rankTitle.isBlank()) {
             curY = drawHeaderLine(ctx, innerX, curY, topY, maxY,
-                    "👑 Ранг после боя: " + sel.rankTitle, 0xFF55FFFF);
+                    "Ранг после стрелки: " + clean(sel.rankTitle), NOKIA_INK_MID);
         }
         curY += 4;
 
-        // 1. Mob Diss
-        curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "🔥 ПРЕДЪЯВА МОБА:", 0xFFFF6666);
+        curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "1. ПРЕДЪЯВА МОБА:", NOKIA_INK);
         if (sel.mobDissLines != null) {
             for (String line : sel.mobDissLines) {
-                curY = drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY, "• " + line, 0xFFFFD700);
+                curY = drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY, "• " + clean(line), NOKIA_INK);
             }
         }
         curY += 5;
 
-        // 2. Player Transcript
-        curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "🎤 ЧТО ТЫ СКАЗАЛ В МИКРОФОН:", 0xFF55FFFF);
+        curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "2. ТВОЙ ОТВЕТ В МИКРОФОН:", NOKIA_INK);
         String transcript = (sel.playerTranscript == null || sel.playerTranscript.isBlank())
                 ? "[Нет расшифровки]"
-                : "«" + sel.playerTranscript + "»";
-        curY = drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY, transcript, 0xFFFFFFFF);
+                : "«" + clean(sel.playerTranscript) + "»";
+        curY = drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY, transcript, NOKIA_INK);
         curY += 5;
 
-        // 3. Prompter Words Breakdown
-        curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "📋 СЛОВА СУФЛЕРА:", 0xFFAAAAAA);
+        curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "3. СЛОВА СУФЛЕРА:", NOKIA_INK);
         Set<String> usedLower = new HashSet<>();
         if (sel.usedWords != null) {
             for (String u : sel.usedWords) usedLower.add(u.toLowerCase(Locale.ROOT).trim());
@@ -192,35 +207,33 @@ public class BazarHistoryScreen extends Screen {
         if (sel.promptWords != null) {
             for (String pw : sel.promptWords) {
                 boolean hit = usedLower.stream().anyMatch(u -> u.contains(pw.toLowerCase(Locale.ROOT)) || pw.toLowerCase(Locale.ROOT).contains(u));
-                sb.append(hit ? "§a[✓ " + pw + "]  " : "§7[✗ " + pw + "]  ");
+                sb.append(hit ? "[+" + pw + "] " : "[-" + pw + "] ");
             }
         }
-        curY = drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY, sb.toString().trim(), 0xFFFFFFFF);
+        curY = drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY, sb.toString().trim(), NOKIA_INK_MID);
         curY += 5;
 
-        // 4. Best Punch & Judge Breakdown
-        curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "⚖ РАЗБОР ОТ СМОТРЯЩЕГО:", 0xFFFFAA00);
+        curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "4. РАЗБОР ОТ СМОТРЯЩЕГО:", NOKIA_INK);
         if (sel.bestPunch != null && !sel.bestPunch.isBlank()) {
             curY = drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY,
-                    "Ключевой момент: " + sel.bestPunch, 0xFF55FF55);
+                    "Панч: " + clean(sel.bestPunch), NOKIA_INK);
         }
         if (sel.judgeComment != null && !sel.judgeComment.isBlank()) {
             curY = drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY,
-                    sel.judgeComment, 0xFFEEEEEE);
+                    clean(sel.judgeComment), NOKIA_INK);
         }
         curY += 5;
 
-        // 5. Mob Reaction
         if (sel.mobReaction != null && !sel.mobReaction.isBlank()) {
-            curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "💬 ФИНАЛЬНАЯ РЕАКЦИЯ МОБА:", 0xFFFF88CC);
+            curY = drawHeaderLine(ctx, innerX, curY, topY, maxY, "5. ОТВЕТКА МОБА:", NOKIA_INK);
             drawWrappedBlock(ctx, innerX + 6, curY, innerW - 6, topY, maxY,
-                    "«" + sel.mobReaction + "»", 0xFFFFD700);
+                    "«" + clean(sel.mobReaction) + "»", NOKIA_INK_MID);
         }
     }
 
     private int drawHeaderLine(DrawContext ctx, int x, int y, int minY, int maxY, String text, int color) {
         if (y >= minY + 4 && y + 10 <= maxY) {
-            ctx.drawTextWithShadow(this.textRenderer, Text.literal(text), x, y, color);
+            ctx.drawText(this.textRenderer, Text.literal(text), x, y, color, false);
         }
         return y + 12;
     }
@@ -229,7 +242,7 @@ public class BazarHistoryScreen extends Screen {
         List<OrderedText> lines = this.textRenderer.wrapLines(Text.literal(text), Math.max(40, maxW));
         for (OrderedText line : lines) {
             if (y >= minY + 4 && y + 10 <= maxY) {
-                ctx.drawTextWithShadow(this.textRenderer, line, x, y, color);
+                ctx.drawText(this.textRenderer, line, x, y, color, false);
             }
             y += 11;
         }

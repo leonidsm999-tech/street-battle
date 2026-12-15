@@ -192,29 +192,38 @@ public class BazarConfigScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        super.render(context, mouseX, mouseY, delta);
-
         int centerX = this.width / 2;
         int leftX = centerX - 120;
+
+        // Nokia 3310 phone casing & green LCD backdrop
+        context.fill(leftX - 14, 4, leftX + 254, 212, 0xFF222630);
+        context.drawBorder(leftX - 14, 4, 268, 208, 0xFF8B95A5);
+        context.fill(leftX - 8, 18, leftX + 248, 205, 0xE69BBC0F);
+        context.drawBorder(leftX - 8, 18, 256, 187, 0xFF0F380F);
+
+        super.render(context, mouseX, mouseY, delta);
+
         int y = 22;
         int rowStep = 31;
 
-        context.drawCenteredTextWithShadow(this.textRenderer, this.title, centerX, 8, 0xFFFFAA00);
+        context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("NOKIA 3310  •  НАСТРОЙКИ СТРЕЛКИ"), centerX, 7, 0xFF9BBC0F);
 
-        context.drawTextWithShadow(this.textRenderer, Text.literal("API Ключ Gemini (Google AI Studio):"), leftX, y, 0xFFCCCCCC);
+        context.drawText(this.textRenderer, Text.literal("API Ключ Gemini (Google AI Studio):"), leftX, y, 0xFF0F380F, false);
         y += rowStep;
 
-        context.drawTextWithShadow(this.textRenderer, Text.literal("Модель нейросети:"), leftX, y, 0xFFCCCCCC);
+        context.drawText(this.textRenderer, Text.literal("Модель нейросети:"), leftX, y, 0xFF0F380F, false);
         y += rowStep;
 
-        context.drawTextWithShadow(this.textRenderer, Text.literal("HTTP Прокси (Хост и Порт):"), leftX, y, 0xFFCCCCCC);
+        context.drawText(this.textRenderer, Text.literal("HTTP Прокси (Хост и Порт):"), leftX, y, 0xFF0F380F, false);
         y += rowStep;
 
-        context.drawTextWithShadow(this.textRenderer, Text.literal("Сек. баттла  |  Порог  |  Режим без ключа:"), leftX, y, 0xFFCCCCCC);
+        context.drawText(this.textRenderer, Text.literal("Сек. баттла  |  Порог  |  Без ключа:"), leftX, y, 0xFF0F380F, false);
 
         if (!apiTestStatus.isEmpty()) {
             int statusY = 32 + rowStep * 4 + 48;
-            context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(apiTestStatus), centerX, statusY, apiTestStatusColor);
+            String cleanStatus = apiTestStatus.replaceAll("§.", "");
+            int sw = this.textRenderer.getWidth(cleanStatus);
+            context.drawText(this.textRenderer, Text.literal(cleanStatus), centerX - sw / 2, statusY, 0xFF0F380F, false);
         }
     }
 
