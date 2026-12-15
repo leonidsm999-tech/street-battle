@@ -81,6 +81,7 @@ public class BazarMod implements ModInitializer {
     private static Boolean savedDaylightCycleRule = null;
     private static long lastStoryBossSpawnCheckTick = 0L;
     private static long lastRoadPatrolCheckTick = 0L;
+    private static long lastBattleRaidTick = -20000L;
 
     private static final List<String> SPECTATOR_NAMES = List.of(
             "§6Смотрящий",
@@ -491,8 +492,8 @@ public class BazarMod implements ModInitializer {
                 trySpawnNaturalStoryBosses(server);
             }
 
-            // Road Patrol ("Облава на районе") every ~3.5 minutes if player is walking outside in Overworld
-            if (now - lastRoadPatrolCheckTick >= 20L * 210) {
+            // Road Patrol ("Облава на районе") check every 12 minutes if player is walking outside in Overworld
+            if (now - lastRoadPatrolCheckTick >= 20L * 720) {
                 lastRoadPatrolCheckTick = now;
                 trySpawnRoadPatrol(server);
             }
@@ -693,7 +694,7 @@ public class BazarMod implements ModInitializer {
             ServerWorld world = player.getServerWorld();
             if (world.getRegistryKey() != World.OVERWORLD) continue;
             if (!world.isSkyVisible(player.getBlockPos())) continue;
-            if (rng.nextFloat() > 0.35f) continue;
+            if (rng.nextFloat() > 0.15f) continue;
 
             Box box = player.getBoundingBox().expand(32.0);
             boolean hasPatrol = !world.getEntitiesByClass(LivingEntity.class, box,
@@ -862,17 +863,20 @@ public class BazarMod implements ModInitializer {
 
             ServerPlayerEntity primaryForRaid = server.getPlayerManager().getPlayer(session.primaryPlayerId);
 
-            // 1) Raid / Iron Golem ("Облава / Голем на районе") in the final round when near a village or noise is loud!
+            // 1) Raid / Iron Golem ("Облава / Голем на районе") — rare event in final round only near a real village/golem at night (10 min cooldown)
             if (!session.raidTriggered && session.bossTag == null && session.currentRound == session.maxRounds && primaryForRaid != null) {
                 ServerWorld rw = primaryForRaid.getServerWorld();
-                Box villageCheckBox = primaryForRaid.getBoundingBox().expand(42.0);
+                long nowTick = rw.getTime();
+                Box villageCheckBox = primaryForRaid.getBoundingBox().expand(36.0);
                 boolean nearVillageOrGolem = !rw.getEntitiesByClass(VillagerEntity.class, villageCheckBox,
                         v -> v.isAlive() && !session.spectatorIds.contains(v.getUuid())).isEmpty()
-                        || !rw.getEntitiesByClass(IronGolemEntity.class, villageCheckBox, LivingEntity::isAlive).isEmpty();
-                boolean loudNoise = session.supportGauge >= 0.62f || verdict.score() >= 72;
-                float raidChance = nearVillageOrGolem ? 0.55f : (loudNoise ? 0.25f : 0.0f);
+                        || !rw.getEntitiesByClass(IronGolemEntity.class, villageCheckBox,
+                        g -> g.isAlive() && !session.spectatorIds.contains(g.getUuid())).isEmpty();
+                boolean onCooldown = (nowTick - lastBattleRaidTick) < 20L * 600;
+                float raidChance = (!onCooldown && nearVillageOrGolem && rw.isNight()) ? 0.22f : 0.0f;
 
-                if (new Random().nextFloat() < raidChance) {
+                if (raidChance > 0.0f && new Random().nextFloat() < raidChance) {
+                    lastBattleRaidTick = nowTick;
                     session.raidTriggered = true;
                     session.tier = Math.max(session.tier, 3);
                     session.mobStreetNickname = "ОБЛАВА: Голем и " + session.mobStreetNickname;
