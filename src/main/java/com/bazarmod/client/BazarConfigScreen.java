@@ -91,7 +91,7 @@ public class BazarConfigScreen extends Screen {
                     "gemini-3.8-flash",
                     "gemini-3.6-flash",
                     "gemini-3.1-flash-lite",
-                    "gemini-2.5-flash-lite"
+                    "gemini-flash-latest"
             );
             String cur = this.modelField.getText().trim();
             int idx = presets.indexOf(cur);
