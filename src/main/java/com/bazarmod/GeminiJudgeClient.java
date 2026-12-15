@@ -400,14 +400,14 @@ public class GeminiJudgeClient {
                 "Текущая предъява моба, на которую отвечал игрок: «%s»\n" +
                 "%s\n" +
                 "%s\n\n" +
-                "Правила ЖЁСТКОЙ оценки раунда (будь строгим судьёй, не раздавай высокие баллы просто так!):\n" +
-                "1. Смысловая связка и аргументы: ответил ли игрок по фактам на предъяву моба. За слабый, банальный ответ, «сам такой» или пустой мат без аргументов ставь 15–40 баллов!\n" +
-                "2. Обязательные слова из суфлера: если список слов задан, игрок ДОЛЖЕН органично вплести хотя бы 2–3 слова. Если он вообще проигнорировал слова из суфлера — срезай оценку до 35–48 баллов!\n" +
-                "3. Напор, жёсткий панч и остроумие: 60–75 баллов ставь только за реально годный ответ со словами, 80+ — только за разрывной панч. Соблюдай правило TABOO.\n\n" +
+                "Правила оценки раунда:\n" +
+                "1. Смысловая связка: ответил ли игрок по существу на предъяву моба (за бессмысленное «ты блядь нет ты блядь» без аргументов ставь 15-35 баллов!).\n" +
+                "2. Напор, уверенность, юмор и креатив.\n" +
+                "3. Использование слов из суфлера (если они есть) и соблюдение запретного слова (если правило TABOO).\n\n" +
                 "Также придумай живую контратаку моба (`next_mob_diss` — массив ровно из 3 коротких строк) для следующего раунда:\n" +
                 "%s" +
                 "- Никаких «ну ладно, понял, ухожу» в `next_mob_diss` — моб упирается и давит до конца!\n" +
-                "- Придумай 4 новых русских слова для суфлера (`next_prompt_words`), подходящих под продолжение спора.\n\n" +
+                "- Придумай 4 СОВЕРШЕННО НОВЫХ ярких русских слова для суфлера (`next_prompt_words`), подходящих под продолжение спора (ЗАПРЕЩЕНО повторять слова из текущего раунда: [" + String.join(", ", requiredWords) + "])!\n\n" +
                 "Стиль: сочный дворовый, пацанский и блатной слэнг с матом (бля, нахуй, сука, пиздец, фраер, терпила, зашквар, баклан) для угара.\n" +
                 "Верни ответ СТРОГО в формате JSON:\n" +
                 "{\n" +
@@ -603,11 +603,6 @@ public class GeminiJudgeClient {
                     verdictJson.getAsJsonArray("used_words").forEach(el -> used.add(el.getAsString()));
                 }
 
-                // Stricter grading: if prompter words were active and the player ignored ALL of them, cap base score at 48
-                if (currentWords != null && currentWords.size() >= 3 && used.isEmpty() && score > 48) {
-                    score = 48;
-                }
-
                 String bestPunch = verdictJson.has("best_punch")
                         ? verdictJson.get("best_punch").getAsString()
                         : "Без ярких панчей";
@@ -652,9 +647,18 @@ public class GeminiJudgeClient {
                         if (!w.isEmpty()) parsedWords.add(w);
                     }
                 }
-                List<String> nextWords = (parsedWords.size() < 3)
-                        ? BazarDictionary.pickFreshWords(null, 2, currentWords, 4)
-                        : parsedWords;
+                Set<String> prevLower = new HashSet<>();
+                if (currentWords != null) {
+                    for (String cw : currentWords) prevLower.add(cw.toLowerCase(Locale.ROOT).trim());
+                }
+                parsedWords.removeIf(w -> prevLower.contains(w.toLowerCase(Locale.ROOT).trim()));
+                if (parsedWords.size() < 4) {
+                    List<String> extra = BazarDictionary.pickFreshWords(null, 2, prevLower, 4 - parsedWords.size());
+                    for (String ex : extra) {
+                        if (!parsedWords.contains(ex)) parsedWords.add(ex);
+                    }
+                }
+                List<String> nextWords = parsedWords;
 
                 return new JudgeVerdict(win, score, tabooViolated, used, transcript, bestPunch, comment, reaction, nextDiss, nextWords);
 

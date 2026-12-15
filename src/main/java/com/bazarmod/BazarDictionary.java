@@ -44,7 +44,51 @@ public class BazarDictionary {
 
     private static final Map<String, Deque<String>> RECENT_DISS_SIGNATURES = new ConcurrentHashMap<>();
     private static final Deque<String> GLOBAL_RECENT_SIGNATURES = new ArrayDeque<>();
+    private static final Deque<String> GLOBAL_RECENT_WORDS = new ArrayDeque<>();
     private static final Random RANDOM = new Random();
+
+    private static List<String> pickNonRepeatingWords(List<String> rawPool, Collection<String> extraExclude, int count) {
+        List<String> uniquePool = new ArrayList<>(new LinkedHashSet<>(rawPool));
+        Set<String> excl = new HashSet<>();
+        if (extraExclude != null) {
+            for (String w : extraExclude) {
+                if (w != null) excl.add(w.toLowerCase(Locale.ROOT).trim());
+            }
+        }
+
+        List<String> fresh = new ArrayList<>();
+        synchronized (GLOBAL_RECENT_WORDS) {
+            for (String w : uniquePool) {
+                String low = w.toLowerCase(Locale.ROOT).trim();
+                if (!excl.contains(low) && !GLOBAL_RECENT_WORDS.contains(low)) {
+                    fresh.add(w);
+                }
+            }
+            if (fresh.size() < count) {
+                for (String w : uniquePool) {
+                    String low = w.toLowerCase(Locale.ROOT).trim();
+                    if (!excl.contains(low) && !fresh.contains(w)) {
+                        fresh.add(w);
+                    }
+                }
+            }
+            if (fresh.size() < count) {
+                fresh = new ArrayList<>(uniquePool);
+            }
+
+            Collections.shuffle(fresh, RANDOM);
+            List<String> picked = new ArrayList<>(fresh.subList(0, Math.min(count, fresh.size())));
+            for (String p : picked) {
+                String low = p.toLowerCase(Locale.ROOT).trim();
+                GLOBAL_RECENT_WORDS.remove(low);
+                GLOBAL_RECENT_WORDS.addLast(low);
+                while (GLOBAL_RECENT_WORDS.size() > 36) {
+                    GLOBAL_RECENT_WORDS.removeFirst();
+                }
+            }
+            return picked;
+        }
+    }
     private static boolean loaded = false;
 
     public static void ensureLoaded() {
@@ -195,20 +239,10 @@ public class BazarDictionary {
         if (tier < 4 && TIER_WORDS.containsKey(tier + 1)) {
             pool.addAll(TIER_WORDS.get(tier + 1));
         }
-        Set<String> exclLower = new HashSet<>();
-        for (String w : excludeWords) exclLower.add(w.toLowerCase(Locale.ROOT));
-
-        List<String> filtered = new ArrayList<>();
-        for (String w : pool) {
-            if (!exclLower.contains(w.toLowerCase(Locale.ROOT)) && !filtered.contains(w)) {
-                filtered.add(w);
-            }
+        if (tier > 1 && TIER_WORDS.containsKey(tier - 1)) {
+            pool.addAll(TIER_WORDS.get(tier - 1));
         }
-        if (filtered.size() < count) {
-            filtered = new ArrayList<>(new LinkedHashSet<>(pool));
-        }
-        Collections.shuffle(filtered, RANDOM);
-        return new ArrayList<>(filtered.subList(0, Math.min(count, filtered.size())));
+        return pickNonRepeatingWords(pool, excludeWords, count);
     }
 
     public static PromptBundle generateFor(LivingEntity entity, int mobWinsCount, boolean isDuo) {
@@ -228,8 +262,8 @@ public class BazarDictionary {
             List<String> chosenDiss = pickNonRepeatingDiss(bossTag, pool);
 
             List<String> wordPool = new ArrayList<>(bp.words());
-            Collections.shuffle(wordPool, RANDOM);
-            List<String> chosenWords = new ArrayList<>(wordPool.subList(0, Math.min(4, wordPool.size())));
+            wordPool.addAll(TIER_WORDS.getOrDefault(tier, List.of()));
+            List<String> chosenWords = pickNonRepeatingWords(wordPool, List.of(), 4);
             return new PromptBundle(tier, maxRounds, bp.badge(), bossTag, bp.nickname(), chosenDiss, chosenWords, bossTag);
         }
 
@@ -255,9 +289,9 @@ public class BazarDictionary {
 
             List<String> chosenDiss = pickNonRepeatingDiss("baby_" + pathKey, babyPool);
             List<String> wordPool = new ArrayList<>(TIER_WORDS.getOrDefault(tier, List.of("поясни", "уважение", "базар", "шпана", "мелочь")));
-            Collections.shuffle(wordPool, RANDOM);
-            int wordCount = Math.min(wordPool.size(), 2 + tier);
-            List<String> chosenWords = new ArrayList<>(wordPool.subList(0, wordCount));
+            if (TIER_WORDS.containsKey(2)) wordPool.addAll(TIER_WORDS.get(2));
+            int wordCount = 2 + tier;
+            List<String> chosenWords = pickNonRepeatingWords(wordPool, List.of(), wordCount);
             return new PromptBundle(tier, maxRounds, "ШПАНА", pathKey, babyNick, chosenDiss, chosenWords, null);
         }
 
@@ -281,13 +315,14 @@ public class BazarDictionary {
         List<String> chosenDiss = pickNonRepeatingDiss(pathKey, dissPool);
 
         List<String> wordPool = new ArrayList<>(TIER_WORDS.getOrDefault(tier, List.of("поясни", "уважение", "базар")));
-        if (mobWinsCount > 0 && tier < 4 && TIER_WORDS.containsKey(tier + 1)) {
+        if (tier < 4 && TIER_WORDS.containsKey(tier + 1)) {
             wordPool.addAll(TIER_WORDS.get(tier + 1));
         }
-        Collections.shuffle(wordPool, RANDOM);
-
-        int wordCount = Math.min(wordPool.size(), 2 + tier + Math.min(1, mobWinsCount));
-        List<String> chosenWords = new ArrayList<>(wordPool.subList(0, wordCount));
+        if (tier > 1 && TIER_WORDS.containsKey(tier - 1)) {
+            wordPool.addAll(TIER_WORDS.get(tier - 1));
+        }
+        int wordCount = Math.min(5, 2 + tier + Math.min(1, mobWinsCount));
+        List<String> chosenWords = pickNonRepeatingWords(wordPool, List.of(), wordCount);
         return new PromptBundle(tier, maxRounds, tierBadge, pathKey, nickname, chosenDiss, chosenWords, null);
     }
 

@@ -22,6 +22,8 @@ import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.boss.dragon.EnderDragonPart;
+import net.minecraft.entity.boss.dragon.phase.PhaseType;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.MobEntity;
@@ -256,7 +258,15 @@ public class BazarMod implements ModInitializer {
             if (!(player instanceof ServerPlayerEntity serverPlayer)) {
                 return ActionResult.PASS;
             }
-            if (!(entity instanceof LivingEntity target) || target instanceof PlayerEntity) {
+            LivingEntity target;
+            if (entity instanceof EnderDragonPart dragonPart) {
+                target = dragonPart.owner;
+            } else if (entity instanceof LivingEntity living) {
+                target = living;
+            } else {
+                return ActionResult.PASS;
+            }
+            if (target == null || target instanceof PlayerEntity) {
                 return ActionResult.PASS;
             }
 
@@ -515,7 +525,9 @@ public class BazarMod implements ModInitializer {
                 Vec3d midPoint = player.getEyePos();
 
                 if (world.getEntity(session.targetMobId) instanceof LivingEntity mob && mob.isAlive()) {
-                    if (mob instanceof MobEntity mobEnt) {
+                    if (mob instanceof EnderDragonEntity dragon) {
+                        dragon.getPhaseManager().setPhase(PhaseType.HOVER);
+                    } else if (mob instanceof MobEntity mobEnt) {
                         mobEnt.setAiDisabled(true);
                         mobEnt.setTarget(null);
                     }
@@ -1106,7 +1118,7 @@ public class BazarMod implements ModInitializer {
                 .then(CommandManager.literal("test").executes(ctx -> {
                     ServerPlayerEntity player = ctx.getSource().getPlayerOrThrow();
                     ServerWorld world = player.getServerWorld();
-                    Box box = player.getBoundingBox().expand(12.0);
+                    Box box = player.getBoundingBox().expand(24.0);
                     List<LivingEntity> nearby = world.getEntitiesByClass(LivingEntity.class, box,
                             e -> e != player && !(e instanceof PlayerEntity) && !isSpectatorEntity(e.getUuid()) && e.isAlive());
 
@@ -1624,7 +1636,7 @@ public class BazarMod implements ModInitializer {
                         p.sendMessage(Text.literal("👁 ХРАНИТЕЛЬ ОЧЕЙ СЛОМЛЕН! Очи Края твои — пора искать крепость Энда!")
                                 .formatted(Formatting.AQUA, Formatting.BOLD), false);
                     }
-                } else if (mob instanceof EnderDragonEntity) {
+                } else if (mob instanceof EnderDragonEntity dragon) {
                     server.getPlayerManager().broadcast(Text.literal("🏆 ")
                             .formatted(Formatting.GOLD)
                             .append(primary.getName().copy().formatted(Formatting.AQUA, Formatting.BOLD))
@@ -1635,6 +1647,8 @@ public class BazarMod implements ModInitializer {
                                 new ItemStack(Items.FIREWORK_ROCKET));
                         world.spawnEntity(rocket);
                     }
+                    dragon.getPhaseManager().setPhase(PhaseType.DYING);
+                    dragon.setHealth(0.0f);
                 } else if (session.bossTag != null) {
                     for (ServerPlayerEntity p : participants) {
                         p.sendMessage(Text.literal("🔓 ТОЧКА ЗАХВАЧЕНА! Общак в сундуке открыт, а с хозяина выпали ништяки!")
@@ -1642,7 +1656,9 @@ public class BazarMod implements ModInitializer {
                     }
                 }
 
-                mob.damage(world.getDamageSources().playerAttack(primary), 9999.0f);
+                if (!(mob instanceof EnderDragonEntity)) {
+                    mob.damage(world.getDamageSources().playerAttack(primary), 9999.0f);
+                }
             }
         } else {
             for (ServerPlayerEntity p : participants) {
