@@ -95,7 +95,8 @@ public class BazarModClient implements ClientModInitializer {
         return phase == BattlePhase.VS_INTRO
                 || phase == BattlePhase.MOB_ROUND
                 || phase == BattlePhase.PLAYER_ROUND
-                || phase == BattlePhase.EVALUATING;
+                || phase == BattlePhase.EVALUATING
+                || (phase == BattlePhase.VERDICT && lastVerdict != null);
     }
 
     public static boolean shouldHideChatHud() {
@@ -384,7 +385,14 @@ public class BazarModClient implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.StopMusicPayload.ID, (payload, context) -> {
             MinecraftClient client = context.client();
-            client.execute(() -> stopBattleMusic(client));
+            client.execute(() -> {
+                stopBattleMusic(client);
+                if (phase == BattlePhase.MOB_ROUND || phase == BattlePhase.PLAYER_ROUND) {
+                    phase = BattlePhase.EVALUATING;
+                    phaseStartMs = System.currentTimeMillis();
+                    phaseEndMs = phaseStartMs + 70000L;
+                }
+            });
         });
 
         ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.OpenScreenPayload.ID, (payload, context) -> {
@@ -965,11 +973,11 @@ public class BazarModClient implements ClientModInitializer {
         // 4. NOKIA EVALUATING DIALOG ("БРАТКИ ДУМАЮТ, ПОКА ЖДЁШЬ")
         // =========================================================================
         if (phase == BattlePhase.EVALUATING) {
-            int boxW = 316;
-            int boxH = 42;
+            int boxW = Math.min(screenW - 36, 336);
+            int boxH = 46;
             int bx = centerX - boxW / 2;
-            int by = screenH - boxH - 12;
-            drawNokiaCompactFrame(ctx, bx, by, boxW, boxH, NOKIA_LCD_BG, 0xFFFFD54F);
+            int by = centerY - boxH / 2;
+            drawNokiaCompactFrame(ctx, bx, by, boxW, boxH, NOKIA_LCD_SOLID, 0xFFFFD54F);
 
             ctx.fill(bx, by, bx + boxW, by + 11, NOKIA_INK);
             drawLcdCentered(ctx, tr, "⌛ БРАТКИ ДУМАЮТ, ПОКА ЖДЁШЬ (" + currentRound + "/" + maxRounds + ")", centerX, by + 2, NOKIA_LCD_SOLID);
