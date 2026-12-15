@@ -94,11 +94,11 @@ public class BazarProgressionManager {
 
     public static int getRequiredWinsForTier(int tier) {
         return switch (tier) {
-            case 1 -> 3;
-            case 2 -> 3;
-            case 3 -> 2;
-            case 4 -> 1;
-            default -> 3;
+            case 1 -> 5;
+            case 2 -> 5;
+            case 3 -> 3;
+            case 4 -> 2;
+            default -> 5;
         };
     }
 
@@ -166,6 +166,30 @@ public class BazarProgressionManager {
                 newMobWins,
                 reqWins,
                 newlyDominated
+        );
+    }
+
+    public static BattleOutcomeUpdate recordDraw(UUID playerId, String mobTypeKey, int tier) {
+        PlayerProgress p = get(playerId);
+        String oldRank = getRankTitle(p.respectXp);
+        int reqWins = getRequiredWinsForTier(tier);
+        int curMobWins = p.mobWins.getOrDefault(mobTypeKey, 0);
+
+        int xpGained = 15;
+        p.respectXp += xpGained;
+        String newRank = getRankTitle(p.respectXp);
+        boolean rankUp = !oldRank.equals(newRank);
+
+        save();
+        return new BattleOutcomeUpdate(
+                xpGained,
+                p.respectXp,
+                oldRank,
+                newRank,
+                rankUp,
+                curMobWins,
+                reqWins,
+                false
         );
     }
 }

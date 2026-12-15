@@ -510,9 +510,9 @@ public class BazarMod implements ModInitializer {
 
     private RoundRuleSpec rollStreetRule(int roundNumber, int tier, boolean hasPrompterWords) {
         Random rng = new Random();
-        // Round 1 uses standard rules most of the time (or GEAR_ROAST 30% of the time)
+        // Round 1 uses standard rules most of the time (or GEAR_ROAST 15% of the time)
         if (roundNumber == 1) {
-            if (rng.nextFloat() < 0.30f) {
+            if (rng.nextFloat() < 0.15f) {
                 return new RoundRuleSpec("GEAR_ROAST", "👕 СПРОС ЗА ШМОТ (Моб стебёт твой лут)", "", BazarConfig.get().battleDurationSec);
             }
             return new RoundRuleSpec("NORMAL", "", "", BazarConfig.get().battleDurationSec);
@@ -520,12 +520,12 @@ public class BazarMod implements ModInitializer {
 
         // Rounds 2 & 3 can trigger special Street Rules!
         float roll = rng.nextFloat();
-        if (roll < 0.25f) {
+        if (roll < 0.30f) {
             return new RoundRuleSpec("BLITZ", "⚡ БЛИЦ-РАУНД (7 сек • x1.5 к шкале!)", "", 7);
-        } else if (roll < 0.50f) {
+        } else if (roll < 0.60f) {
             String taboo = TABOO_CANDIDATES.get(rng.nextInt(TABOO_CANDIDATES.size()));
             return new RoundRuleSpec("TABOO", "🚫 ТАБУ: НЕ ГОВОРИ «" + taboo.toUpperCase(Locale.ROOT) + "»!", taboo, BazarConfig.get().battleDurationSec);
-        } else if (roll < 0.70f && tier >= 2) {
+        } else if (roll < 0.82f && tier >= 2) {
             return new RoundRuleSpec("FREESTYLE", "🎤 ФРИСТАЙЛ БЕЗ СУФЛЁРА (Чистый импровиз)", "", BazarConfig.get().battleDurationSec);
         } else {
             return new RoundRuleSpec("GEAR_ROAST", "👕 СПРОС ЗА ШМОТ (Отбей наезд на свой инвентарь)", "", BazarConfig.get().battleDurationSec);
@@ -787,7 +787,8 @@ public class BazarMod implements ModInitializer {
         }
 
         int avgScore = Math.max(0, Math.min(100, session.totalScoreSum / Math.max(1, session.roundsCompleted)));
-        boolean finalWin = session.supportGauge >= 0.51f;
+        boolean isDraw = !knockoutWin && !knockoutLoss && session.supportGauge >= 0.47f && session.supportGauge <= 0.53f;
+        boolean finalWin = !isDraw && session.supportGauge >= 0.51f;
 
         GeminiJudgeClient.JudgeVerdict finalVerdict = new GeminiJudgeClient.JudgeVerdict(
                 finalWin,
@@ -796,12 +797,12 @@ public class BazarMod implements ModInitializer {
                 new ArrayList<>(new LinkedHashSet<>(session.allUsedWords)),
                 String.join(" | ", session.conversationHistory),
                 session.bestPunchOverall,
-                verdict.judgeComment(),
+                isDraw ? "Базар ровный — оба вывезли достойно, расходимся миром!" : verdict.judgeComment(),
                 verdict.mobReaction(),
                 List.of(),
                 List.of()
         );
-        finishShowdown(server, session, finalVerdict);
+        finishShowdown(server, session, finalVerdict, isDraw);
     }
 
     private String getKryshaDisplayName(String bossTag) {
@@ -1219,6 +1220,10 @@ public class BazarMod implements ModInitializer {
     }
 
     private void finishShowdown(MinecraftServer server, ShowdownSession session, GeminiJudgeClient.JudgeVerdict verdict) {
+        finishShowdown(server, session, verdict, false);
+    }
+
+    private void finishShowdown(MinecraftServer server, ShowdownSession session, GeminiJudgeClient.JudgeVerdict verdict, boolean isDraw) {
         ACTIVE_SHOWDOWNS.remove(session.id);
         restoreWorldTimeIfIdle(server);
 
@@ -1230,7 +1235,7 @@ public class BazarMod implements ModInitializer {
 
         LivingEntity mob = (world.getEntity(session.targetMobId) instanceof LivingEntity le && le.isAlive()) ? le : null;
         if (mob != null) {
-            IMMUNE_UNTIL_TICK.put(mob.getUuid(), world.getTime() + 100L);
+            IMMUNE_UNTIL_TICK.put(mob.getUuid(), world.getTime() + (isDraw ? 140L : 100L));
         }
 
         List<ServerPlayerEntity> participants = new ArrayList<>();
@@ -1243,13 +1248,15 @@ public class BazarMod implements ModInitializer {
         List<String> distinctPromptWords = new ArrayList<>(new LinkedHashSet<>(session.allPromptWords));
 
         for (ServerPlayerEntity participant : participants) {
-            BazarProgressionManager.BattleOutcomeUpdate progUpdate = BazarProgressionManager.recordBattle(
-                    participant.getUuid(),
-                    session.mobTypeKey,
-                    session.tier,
-                    verdict.win(),
-                    verdict.score()
-            );
+            BazarProgressionManager.BattleOutcomeUpdate progUpdate = isDraw
+                    ? BazarProgressionManager.recordDraw(participant.getUuid(), session.mobTypeKey, session.tier)
+                    : BazarProgressionManager.recordBattle(
+                            participant.getUuid(),
+                            session.mobTypeKey,
+                            session.tier,
+                            verdict.win(),
+                            verdict.score()
+                    );
 
             BazarNetworking.ShowdownResultPayload resultPayload = new BazarNetworking.ShowdownResultPayload(
                     verdict.win(),
@@ -1281,6 +1288,15 @@ public class BazarMod implements ModInitializer {
                 participant.sendMessage(Text.literal("🔥 ДОМИНАЦИЯ! Все мобы типа [" + session.mobName + "] теперь боятся тебя и будут съёбывать без боя!")
                         .formatted(Formatting.LIGHT_PURPLE, Formatting.BOLD), false);
             }
+        }
+
+        if (isDraw) {
+            for (ServerPlayerEntity p : participants) {
+                p.sendMessage(Text.literal("🤝 НИЧЬЯ! Базар ровный — разошлись миром с взаимным уважением (+15 XP).")
+                        .formatted(Formatting.GOLD, Formatting.BOLD), false);
+            }
+            world.playSound(null, primary.getBlockPos(), SoundEvents.ENTITY_EXPERIENCE_ORB_PICKUP, SoundCategory.PLAYERS, 1.0f, 1.0f);
+            return;
         }
 
         if (verdict.win()) {
@@ -1365,6 +1381,11 @@ public class BazarMod implements ModInitializer {
     }
 
     private boolean isMobInShowdown(UUID mobId) {
+        return ACTIVE_SHOWDOWNS.values().stream()
+                .anyMatch(s -> s.targetMobId.equals(mobId));
+    }
+
+    static boolean isBossInShowdown(UUID mobId) {
         return ACTIVE_SHOWDOWNS.values().stream()
                 .anyMatch(s -> s.targetMobId.equals(mobId));
     }

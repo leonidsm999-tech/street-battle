@@ -273,16 +273,22 @@ public class GeminiJudgeClient {
                 ? "Это ДУО-БАТТЛ (двое кентов против моба). В этом раунде слово держит: " + speakerName + "."
                 : "Игрок (" + speakerName + ") баттлится один на один.";
 
+        boolean isGearRoast = "GEAR_ROAST".equals(ruleId);
         String ruleContext = switch (ruleId) {
             case "BLITZ" -> "ОСОБОЕ ПРАВИЛО РАУНДА: БЛИЦ (7 секунд) — оценивай скорость, резкость и напор.";
             case "TABOO" -> "ОСОБОЕ ПРАВИЛО РАУНДА: ЗАПРЕЩЁННОЕ СЛОВО (ТАБУ) = «" + tabooWord + "». Если игрок произнёс или написал это слово (в любой форме), ОБЯЗАТЕЛЬНО поставь `taboo_violated: true` и сними 25 баллов за косяк!";
             case "FREESTYLE" -> "ОСОБОЕ ПРАВИЛО РАУНДА: ФРИСТАЙЛ БЕЗ СУФЛЁРА — обязательных слов нет, оценивай чистый импровиз и юмор.";
-            case "GEAR_ROAST" -> "ОСОБОЕ ПРАВИЛО РАУНДА: СПРОС ЗА ШМОТ — моб стебёт инвентарь игрока (" + playerInventoryRoast + "), а игрок должен оправдаться или унизить моба в ответ.";
+            case "GEAR_ROAST" -> "ОСОБОЕ ПРАВИЛО РАУНДА: СПРОС ЗА ШМОТ — моб стебёт шмот и инвентарь игрока (" + playerInventoryRoast + "), а игрок должен оправдаться или унизить моба в ответ.";
             default -> "Стандартные уличные правила.";
         };
 
-        String stateAndGearBlock = "Состояние и экипировка игрока: " + playerInventoryRoast + ". "
-                + (playerStateNote == null || playerStateNote.isBlank() ? "" : playerStateNote);
+        String stateAndGearBlock = isGearRoast
+                ? "Состояние и экипировка игрока: " + playerInventoryRoast + ". " + (playerStateNote == null || playerStateNote.isBlank() ? "" : playerStateNote)
+                : (playerStateNote == null || playerStateNote.isBlank() ? "" : "Состояние игрока: " + playerStateNote);
+
+        String dissTargetInstruction = isGearRoast
+                ? "- В этом раунде моб может подколоть игрока за его шмот/экипировку (" + playerInventoryRoast + ") или зацепиться за его слова!\n"
+                : "- Моб ОБЯЗАН зацепиться именно за смысл последних слов игрока и продолжить спор по фактам (не придумывай придирки к броне или одежде, если игрок сам про это не говорил)!\n";
 
         String wordsInstruction = requiredWords.isEmpty()
                 ? "Обязательных слов нет (свободный фристайл)."
@@ -307,7 +313,7 @@ public class GeminiJudgeClient {
                 "2. Напор, уверенность, юмор и креатив.\n" +
                 "3. Использование слов из суфлера (если они есть) и соблюдение запретного слова (если правило TABOO).\n\n" +
                 "Также придумай живую контратаку моба (`next_mob_diss` — массив ровно из 3 коротких строк) для следующего раунда:\n" +
-                "- Моб ОБЯЗАН зацепиться за слова игрока ИЛИ подколоть его за шмот/состояние (%s)!\n" +
+                "%s" +
                 "- Никаких «ну ладно, понял, ухожу» в `next_mob_diss` — моб упирается и давит до конца!\n" +
                 "- Придумай 4 новых русских слова для суфлера (`next_prompt_words`), подходящих под продолжение спора.\n\n" +
                 "Стиль: сочный дворовый, пацанский и блатной слэнг с матом (бля, нахуй, сука, пиздец, фраер, терпила, зашквар, баклан) для угара.\n" +
@@ -334,7 +340,7 @@ public class GeminiJudgeClient {
                 mobClaim,
                 wordsInstruction,
                 inputSourceInstruction,
-                playerInventoryRoast,
+                dissTargetInstruction,
                 effectiveWinThreshold,
                 tabooWord == null ? "" : tabooWord,
                 chatTextOrNull != null

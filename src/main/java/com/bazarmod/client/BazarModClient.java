@@ -612,12 +612,18 @@ public class BazarModClient implements ClientModInitializer {
             int boxH = 166;
             int x1 = centerX - boxW / 2;
             int y1 = centerY - boxH / 2;
-            int borderColor = lastVerdict.win() ? 0xFF55FF55 : 0xFFFF5555;
+            boolean isDraw = !lastVerdict.win()
+                    && lastVerdict.finalSupportGauge() >= 0.47f
+                    && lastVerdict.finalSupportGauge() <= 0.53f;
+            int borderColor = lastVerdict.win() ? 0xFF55FF55 : (isDraw ? 0xFFFFD700 : 0xFFFF5555);
 
             ctx.fill(x1, y1, x1 + boxW, y1 + boxH, 0xE8101016);
             ctx.drawBorder(x1, y1, boxW, boxH, borderColor);
 
-            String header = (lastVerdict.win() ? "✅ ПОБЕДА В БАЗАРЕ" : "❌ ТЕБЯ ПЕРЕБАЗАРИЛИ")
+            String statusLabel = lastVerdict.win()
+                    ? "✅ ПОБЕДА В БАЗАРЕ"
+                    : (isDraw ? "🤝 НИЧЬЯ — БАЗАР РОВНЫЙ" : "❌ ТЕБЯ ПЕРЕБАЗАРИЛИ");
+            String header = statusLabel
                     + "  |  СЧЁТ: " + lastVerdict.score() + "/100  (+" + lastVerdict.xpGained() + " XP)";
             ctx.drawCenteredTextWithShadow(tr, Text.literal(header), centerX, y1 + 7, borderColor);
 

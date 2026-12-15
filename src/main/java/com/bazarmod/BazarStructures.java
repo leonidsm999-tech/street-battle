@@ -11,7 +11,10 @@ import net.minecraft.component.type.DyedColorComponent;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.*;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
@@ -112,8 +115,6 @@ public class BazarStructures {
     }
 
     public static void tickMainThread(MinecraftServer server) {
-        if (DEFERRED_SETUPS.isEmpty()) return;
-
         int processed = 0;
         Iterator<DeferredSpotSetup> it = DEFERRED_SETUPS.iterator();
         while (it.hasNext() && processed < 4) {
@@ -133,6 +134,58 @@ public class BazarStructures {
 
             finalizeSpotOnMainThread(world, task.origin(), task.spotKind());
         }
+
+        // Keep structure & story bosses sun-immune and anchored to their spot radius
+        if (server.getTicks() % 20 == 0) {
+            for (ServerWorld world : server.getWorlds()) {
+                for (var entity : world.iterateEntities()) {
+                    if (!(entity instanceof MobEntity boss) || !boss.isAlive()) continue;
+                    String bossTag = BazarDictionary.getSpotBossTag(boss);
+                    if (bossTag == null) continue;
+
+                    if (!boss.hasStatusEffect(StatusEffects.FIRE_RESISTANCE)) {
+                        boss.addStatusEffect(new StatusEffectInstance(StatusEffects.FIRE_RESISTANCE, Integer.MAX_VALUE, 0, false, false));
+                    }
+                    boss.extinguish();
+
+                    if (BazarMod.isBossInShowdown(boss.getUuid())) continue;
+
+                    BlockPos anchor = getBossAnchorPos(boss);
+                    if (anchor != null) {
+                        double ax = anchor.getX() + 0.5;
+                        double ay = anchor.getY();
+                        double az = anchor.getZ() + 0.5;
+                        if (boss.squaredDistanceTo(ax, ay, az) > 42.25) { // > 6.5 blocks
+                            boss.getNavigation().stop();
+                            boss.setTarget(null);
+                            boss.setVelocity(Vec3d.ZERO);
+                            boss.refreshPositionAndAngles(ax, ay, az, boss.getYaw(), boss.getPitch());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void protectAndAnchorBoss(MobEntity boss, BlockPos anchorPos, boolean anchorToSpot) {
+        boss.addStatusEffect(new StatusEffectInstance(StatusEffects.FIRE_RESISTANCE, Integer.MAX_VALUE, 0, false, false));
+        if (anchorToSpot && anchorPos != null) {
+            boss.addCommandTag("bazar_anchor:" + anchorPos.getX() + ":" + anchorPos.getY() + ":" + anchorPos.getZ());
+        }
+    }
+
+    private static BlockPos getBossAnchorPos(MobEntity boss) {
+        for (String tag : boss.getCommandTags()) {
+            if (tag.startsWith("bazar_anchor:")) {
+                String[] parts = tag.split(":");
+                if (parts.length == 4) {
+                    try {
+                        return new BlockPos(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+        return null;
     }
 
     public static class BazarSpotStructure extends Structure {
@@ -270,6 +323,7 @@ public class BazarStructures {
                 boss.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.FLINT_AND_STEEL));
                 boss.equipStack(EquipmentSlot.OFFHAND, new ItemStack(Items.OBSIDIAN));
                 boss.equipStack(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+                protectAndAnchorBoss(boss, pos, false);
                 world.spawnEntity(boss);
                 return boss;
             }
@@ -285,6 +339,7 @@ public class BazarStructures {
                 boss.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.BLAZE_ROD));
                 boss.equipStack(EquipmentSlot.OFFHAND, PsychedelicraftIntegration.createVodkaBottle());
                 boss.equipStack(EquipmentSlot.CHEST, new ItemStack(Items.GOLDEN_CHESTPLATE));
+                protectAndAnchorBoss(boss, pos, false);
                 world.spawnEntity(boss);
                 return boss;
             }
@@ -297,6 +352,7 @@ public class BazarStructures {
                 boss.setCustomNameVisible(true);
                 setBossHp(boss, 85.0);
                 boss.setCarriedBlock(Blocks.END_PORTAL_FRAME.getDefaultState());
+                protectAndAnchorBoss(boss, pos, false);
                 world.spawnEntity(boss);
                 return boss;
             }
@@ -310,6 +366,7 @@ public class BazarStructures {
                 setBossHp(boss, 65.0);
                 boss.equipStack(EquipmentSlot.MAINHAND, PsychedelicraftIntegration.createBong());
                 boss.equipStack(EquipmentSlot.OFFHAND, PsychedelicraftIntegration.createJoint(1));
+                protectAndAnchorBoss(boss, pos, false);
                 world.spawnEntity(boss);
                 return boss;
             }
@@ -548,6 +605,7 @@ public class BazarStructures {
                     jacket.set(DataComponentTypes.DYED_COLOR, new DyedColorComponent(0x1E1E24, false));
                     boss.equipStack(EquipmentSlot.CHEST, jacket);
                     boss.equipStack(EquipmentSlot.MAINHAND, PsychedelicraftIntegration.createCigarette(1));
+                    protectAndAnchorBoss(boss, bossPos, true);
                     world.spawnEntity(boss);
                 }
                 case SPOT_KIOSK -> {
@@ -566,6 +624,7 @@ public class BazarStructures {
                     setBossHp(boss, 55.0);
                     boss.equipStack(EquipmentSlot.MAINHAND, PsychedelicraftIntegration.createBeerMug());
                     boss.equipStack(EquipmentSlot.OFFHAND, PsychedelicraftIntegration.createVodkaBottle());
+                    protectAndAnchorBoss(boss, bossPos, true);
                     world.spawnEntity(boss);
                 }
                 case SPOT_GARAGE -> {
@@ -583,19 +642,24 @@ public class BazarStructures {
                     setBossHp(boss, 60.0);
                     boss.equipStack(EquipmentSlot.MAINHAND, PsychedelicraftIntegration.createVodkaBottle());
                     boss.equipStack(EquipmentSlot.OFFHAND, PsychedelicraftIntegration.createJoint(1));
+                    protectAndAnchorBoss(boss, bossPos, true);
                     world.spawnEntity(boss);
                 }
                 case SPOT_TRAP -> {
                     writeSignText(world, origin.add(-1, 1, 0), "ПРИТОН", "ВХОД ТОЛЬКО", "ПО ПОНЯТИЯМ", "БЕЗ ПАРОЛЯ НЕТ");
                     fillChestLoot(world, origin.add(2, 0, -3), "bazar_boss_trap",
                             List.of(new ItemStack(Items.GOLDEN_APPLE, 2), new ItemStack(Items.EMERALD, 6)));
-                    spawnStoryBoss(world, origin.add(0, 0, 1), "bazar_boss_trap");
+                    BlockPos bossPos = origin.add(0, 0, 1);
+                    MobEntity trapBoss = spawnStoryBoss(world, bossPos, "bazar_boss_trap");
+                    if (trapBoss != null) protectAndAnchorBoss(trapBoss, bossPos, true);
                 }
                 case SPOT_RIFT -> {
                     writeSignText(world, origin.add(-2, 1, -2), "ВРАТА В АД", "ПЕРЕБАЗАРЬ", "СМОТРЯЩЕГО", "ЧТОБЫ ВОЙТИ");
                     fillChestLoot(world, origin.add(-3, 0, -2), "bazar_boss_rift",
                             List.of(new ItemStack(Items.OBSIDIAN, 6), new ItemStack(Items.GOLD_INGOT, 6)));
-                    spawnStoryBoss(world, origin.add(0, 0, 1), "bazar_boss_rift");
+                    BlockPos bossPos = origin.add(0, 0, 1);
+                    MobEntity riftBoss = spawnStoryBoss(world, bossPos, "bazar_boss_rift");
+                    if (riftBoss != null) protectAndAnchorBoss(riftBoss, bossPos, true);
                 }
             }
         } catch (Exception e) {
