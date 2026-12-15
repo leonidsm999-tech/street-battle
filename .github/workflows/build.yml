@@ -21,14 +21,35 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Convert battle theme MP3 to OGG Vorbis
+      - name: Convert custom battle MP3/OGG tracks
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg
+          fi
           mkdir -p src/main/resources/assets/bazarmod/sounds
           if [ -f "raw_audio/battle_theme.mp3" ]; then
-            ffmpeg -y -i raw_audio/battle_theme.mp3 -vn -acodec libvorbis -ar 44100 -ac 2 -q:a 5 src/main/resources/assets/bazarmod/sounds/battle_theme.ogg
+            ffmpeg -nostdin -y -i raw_audio/battle_theme.mp3 -vn -c:a libvorbis -ar 44100 -ac 2 -q:a 5 src/main/resources/assets/bazarmod/sounds/battle_theme.ogg
+          elif [ -f "raw_audio/battle_theme.ogg" ]; then
+            cp raw_audio/battle_theme.ogg src/main/resources/assets/bazarmod/sounds/battle_theme.ogg
+          else
+            echo "WARNING: raw_audio/battle_theme.mp3 not found!"
+            exit 1
           fi
+
+          for track in track_2 track_3 track_4 track_5; do
+            if [ -f "raw_audio/${track}.mp3" ]; then
+              ffmpeg -nostdin -y -i "raw_audio/${track}.mp3" -vn -c:a libvorbis -ar 44100 -ac 2 -q:a 5 "src/main/resources/assets/bazarmod/sounds/${track}.ogg"
+              echo "Converted ${track}.mp3 -> ${track}.ogg"
+            elif [ -f "raw_audio/${track}.ogg" ]; then
+              cp "raw_audio/${track}.ogg" "src/main/resources/assets/bazarmod/sounds/${track}.ogg"
+              echo "Copied ${track}.ogg"
+            else
+              cp src/main/resources/assets/bazarmod/sounds/battle_theme.ogg "src/main/resources/assets/bazarmod/sounds/${track}.ogg"
+              echo "Slot ${track} empty -> using battle_theme.ogg fallback"
+            fi
+          done
+          ls -lh src/main/resources/assets/bazarmod/sounds/
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
