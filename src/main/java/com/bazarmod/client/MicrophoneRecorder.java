@@ -7,10 +7,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.function.Consumer;
 
 public class MicrophoneRecorder {
-    private static final float SAMPLE_RATE = 16000.0f;
+    private static final float SAMPLE_RATE = 12000.0f;
     private static final int SAMPLE_SIZE_BITS = 16;
     private static final int CHANNELS = 1;
 
@@ -37,7 +38,7 @@ public class MicrophoneRecorder {
             if (!AudioSystem.isLineSupported(info)) {
                 BazarMod.LOGGER.warn("Microphone line not supported, sending silent WAV.");
                 if (activeSessionToken == myToken) {
-                    onComplete.accept(wrapPcmAsWav(new byte[3200]));
+                    onComplete.accept(wrapPcmAsWav(new byte[2400]));
                 }
                 return;
             }
@@ -47,7 +48,7 @@ public class MicrophoneRecorder {
                 line.start();
 
                 ByteArrayOutputStream pcmBuffer = new ByteArrayOutputStream();
-                byte[] chunk = new byte[2048];
+                byte[] chunk = new byte[1536];
                 long endTime = System.currentTimeMillis() + (durationSec * 1000L);
 
                 while (System.currentTimeMillis() < endTime) {
@@ -66,20 +67,59 @@ public class MicrophoneRecorder {
                 line.stop();
                 currentLevel = 0.0f;
                 if (activeSessionToken == myToken) {
-                    byte[] wavBytes = wrapPcmAsWav(pcmBuffer.toByteArray());
+                    byte[] trimmedPcm = trimSilence(pcmBuffer.toByteArray());
+                    byte[] wavBytes = wrapPcmAsWav(trimmedPcm);
                     onComplete.accept(wavBytes);
                 }
             } catch (Exception e) {
                 BazarMod.LOGGER.error("Microphone recording failed", e);
                 currentLevel = 0.0f;
                 if (activeSessionToken == myToken) {
-                    onComplete.accept(wrapPcmAsWav(new byte[3200]));
+                    onComplete.accept(wrapPcmAsWav(new byte[2400]));
                 }
             }
         }, "BazarMod-MicRecorder");
 
         thread.setDaemon(true);
         thread.start();
+    }
+
+    private static byte[] trimSilence(byte[] pcm) {
+        if (pcm == null || pcm.length < 4800) {
+            return pcm == null ? new byte[2400] : pcm;
+        }
+        int bytesPerSec = (int) (SAMPLE_RATE * 2);
+        int windowBytes = Math.max(240, bytesPerSec / 10); // 100ms windows
+        int threshold = 420; // PCM amplitude threshold for voice activity
+
+        int firstVoice = -1;
+        int lastVoice = -1;
+
+        for (int offset = 0; offset + 1 < pcm.length; offset += windowBytes) {
+            int end = Math.min(pcm.length, offset + windowBytes);
+            int peak = 0;
+            for (int i = offset; i + 1 < end; i += 2) {
+                int sample = Math.abs((short) ((pcm[i + 1] << 8) | (pcm[i] & 0xFF)));
+                if (sample > peak) peak = sample;
+            }
+            if (peak >= threshold) {
+                if (firstVoice == -1) firstVoice = offset;
+                lastVoice = end;
+            }
+        }
+
+        // If completely silent, return tiny 0.25s snippet so server immediately detects silence
+        if (firstVoice == -1) {
+            return Arrays.copyOf(pcm, Math.min(pcm.length, bytesPerSec / 4));
+        }
+
+        int padBytes = bytesPerSec / 4; // 0.25s padding around speech
+        int from = Math.max(0, (firstVoice - padBytes) & ~1);
+        int to = Math.min(pcm.length, (lastVoice + padBytes) & ~1);
+        if (to <= from + 1024) {
+            return Arrays.copyOf(pcm, Math.min(pcm.length, bytesPerSec / 2));
+        }
+        return Arrays.copyOfRange(pcm, from, to);
     }
 
     private static float computeRmsLevel(byte[] pcm, int len) {

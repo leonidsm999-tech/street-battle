@@ -483,9 +483,14 @@ public class GeminiJudgeClient {
                 JsonArray contents = new JsonArray();
                 contents.add(contentObj);
 
+                JsonObject thinkingConfig = new JsonObject();
+                thinkingConfig.addProperty("thinkingBudget", 0);
+
                 JsonObject genConfig = new JsonObject();
                 genConfig.addProperty("responseMimeType", "application/json");
-                genConfig.addProperty("temperature", 0.95);
+                genConfig.addProperty("temperature", 0.9);
+                genConfig.addProperty("maxOutputTokens", 350);
+                genConfig.add("thinkingConfig", thinkingConfig);
 
                 JsonObject requestBody = new JsonObject();
                 requestBody.add("contents", contents);
@@ -498,9 +503,22 @@ public class GeminiJudgeClient {
                         cfg.apiKey.trim(),
                         model,
                         GSON.toJson(requestBody),
-                        6,
-                        Duration.ofSeconds(40)
+                        5,
+                        Duration.ofSeconds(15)
                 );
+                // Fallback if a model rejects thinkingConfig with HTTP 400
+                if (routed.response().statusCode() == 400) {
+                    genConfig.remove("thinkingConfig");
+                    routed = sendWithSmartRouting(
+                            cfg.proxyHost,
+                            cfg.proxyPort,
+                            cfg.apiKey.trim(),
+                            model,
+                            GSON.toJson(requestBody),
+                            5,
+                            Duration.ofSeconds(15)
+                    );
+                }
                 HttpResponse<String> response = routed.response();
 
                 if (response.statusCode() != 200) {
