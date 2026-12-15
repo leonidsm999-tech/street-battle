@@ -433,6 +433,46 @@ public class BazarNetworking {
         }
     }
 
+    // S2C: Incoming distracting Nokia call mid-round ("Мама / Брательник звонит")
+    public record IncomingCallPayload(UUID showdownId, String callerName) implements CustomPayload {
+        public static final Id<IncomingCallPayload> ID = new Id<>(Identifier.of(BazarMod.MOD_ID, "incoming_call"));
+        public static final PacketCodec<RegistryByteBuf, IncomingCallPayload> CODEC = PacketCodec.ofStatic(
+                (buf, payload) -> {
+                    buf.writeUuid(payload.showdownId);
+                    buf.writeString(payload.callerName);
+                },
+                buf -> new IncomingCallPayload(
+                        buf.readUuid(),
+                        buf.readString()
+                )
+        );
+
+        @Override
+        public Id<? extends CustomPayload> getId() {
+            return ID;
+        }
+    }
+
+    // C2S: Player failed to reject incoming call in time (-10% crowd support)
+    public record CallMissedPayload(UUID showdownId, String callerName) implements CustomPayload {
+        public static final Id<CallMissedPayload> ID = new Id<>(Identifier.of(BazarMod.MOD_ID, "call_missed"));
+        public static final PacketCodec<RegistryByteBuf, CallMissedPayload> CODEC = PacketCodec.ofStatic(
+                (buf, payload) -> {
+                    buf.writeUuid(payload.showdownId);
+                    buf.writeString(payload.callerName);
+                },
+                buf -> new CallMissedPayload(
+                        buf.readUuid(),
+                        buf.readString()
+                )
+        );
+
+        @Override
+        public Id<? extends CustomPayload> getId() {
+            return ID;
+        }
+    }
+
     public static void registerPayloads() {
         PayloadTypeRegistry.playS2C().register(StartShowdownPayload.ID, StartShowdownPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(RoundUpdatePayload.ID, RoundUpdatePayload.CODEC);
@@ -441,11 +481,13 @@ public class BazarNetworking {
         PayloadTypeRegistry.playS2C().register(ShowdownResultPayload.ID, ShowdownResultPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(StopMusicPayload.ID, StopMusicPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(OpenScreenPayload.ID, OpenScreenPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(IncomingCallPayload.ID, IncomingCallPayload.CODEC);
 
         PayloadTypeRegistry.playC2S().register(SubmitAudioPayload.ID, SubmitAudioPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(SubmitTextPayload.ID, SubmitTextPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(SmokeBreakPayload.ID, SmokeBreakPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(JoinShowdownPayload.ID, JoinShowdownPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(SyncConfigPayload.ID, SyncConfigPayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(CallMissedPayload.ID, CallMissedPayload.CODEC);
     }
 }

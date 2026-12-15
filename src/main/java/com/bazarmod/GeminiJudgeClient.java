@@ -222,6 +222,7 @@ public class GeminiJudgeClient {
     }
 
     public static CompletableFuture<JudgeVerdict> evaluateRoundAsync(
+            String mobTypeKey,
             String mobName,
             String mobClaim,
             List<String> requiredWords,
@@ -234,6 +235,9 @@ public class GeminiJudgeClient {
             String tabooWord,
             String playerStateNote,
             String playerInventoryRoast,
+            String environmentContext,
+            String bribeContext,
+            boolean isRaidRound,
             List<String> conversationHistory,
             byte[] wavDataOrNull,
             String chatTextOrNull
@@ -274,21 +278,37 @@ public class GeminiJudgeClient {
                 : "Игрок (" + speakerName + ") баттлится один на один.";
 
         boolean isGearRoast = "GEAR_ROAST".equals(ruleId);
+        boolean isT9Glitch = "T9_GLITCH".equals(ruleId);
         String ruleContext = switch (ruleId) {
             case "BLITZ" -> "ОСОБОЕ ПРАВИЛО РАУНДА: БЛИЦ (7 секунд) — оценивай скорость, резкость и напор.";
             case "TABOO" -> "ОСОБОЕ ПРАВИЛО РАУНДА: ЗАПРЕЩЁННОЕ СЛОВО (ТАБУ) = «" + tabooWord + "». Если игрок произнёс или написал это слово (в любой форме), ОБЯЗАТЕЛЬНО поставь `taboo_violated: true` и сними 25 баллов за косяк!";
             case "FREESTYLE" -> "ОСОБОЕ ПРАВИЛО РАУНДА: ФРИСТАЙЛ БЕЗ СУФЛЁРА — обязательных слов нет, оценивай чистый импровиз и юмор.";
             case "GEAR_ROAST" -> "ОСОБОЕ ПРАВИЛО РАУНДА: СПРОС ЗА ШМОТ — моб стебёт шмот и инвентарь игрока (" + playerInventoryRoast + "), а игрок должен оправдаться или унизить моба в ответ.";
+            case "T9_GLITCH" -> "ОСОБОЕ ПРАВИЛО РАУНДА: СЛОМАННЫЙ ТЕЛЕФОН / ГЛЮК T9 НА NOKIA — в поле `player_transcript` намеренно исковеркай 1-2 слова игрока под смешную автозамену T9 (например, «авторитет» -> «паштет», «базар» -> «банан», «уважение» -> «увлажнение», «поясни» -> «понюхай»), а в `next_mob_diss` и `mob_reaction` моб обязан жёстко высмеять эту дурацкую оговорку!";
             default -> "Стандартные уличные правила.";
         };
 
-        String stateAndGearBlock = isGearRoast
-                ? "Состояние и экипировка игрока: " + playerInventoryRoast + ". " + (playerStateNote == null || playerStateNote.isBlank() ? "" : playerStateNote)
-                : (playerStateNote == null || playerStateNote.isBlank() ? "" : "Состояние игрока: " + playerStateNote);
+        String envAndBribeBlock = "";
+        if (environmentContext != null && !environmentContext.isBlank()) {
+            envAndBribeBlock += "Обстановка вокруг (погода/время/состояние): " + environmentContext + "\n";
+        }
+        if (bribeContext != null && !bribeContext.isBlank()) {
+            envAndBribeBlock += "СОБЫТИЕ ВЗЯТКИ НА ГЛАЗАХ У ВСЕХ: " + bribeContext + "\n";
+        }
+        if (isRaidRound) {
+            envAndBribeBlock += "ОБЛАВА НА РАЙОНЕ: В спор вмешался патруль / железный голем! Игрок отбивается сразу от двоих.\n";
+        }
 
-        String dissTargetInstruction = isGearRoast
-                ? "- В этом раунде моб может подколоть игрока за его шмот/экипировку (" + playerInventoryRoast + ") или зацепиться за его слова!\n"
-                : "- Моб ОБЯЗАН зацепиться именно за смысл последних слов игрока и продолжить спор по фактам (не придумывай придирки к броне или одежде, если игрок сам про это не говорил)!\n";
+        String stateAndGearBlock = (isGearRoast
+                ? "Состояние и экипировка игрока: " + playerInventoryRoast + ". " + (playerStateNote == null || playerStateNote.isBlank() ? "" : playerStateNote)
+                : (playerStateNote == null || playerStateNote.isBlank() ? "" : "Состояние игрока: " + playerStateNote))
+                + (envAndBribeBlock.isEmpty() ? "" : "\n" + envAndBribeBlock.trim());
+
+        String dissTargetInstruction = isT9Glitch
+                ? "- В `next_mob_diss` моб ОБЯЗАН высмеять автозамену T9 из `player_transcript` и подколоть игрока за кривой язык!\n"
+                : (isGearRoast
+                        ? "- В этом раунде моб может подколоть игрока за его шмот/экипировку (" + playerInventoryRoast + ") или зацепиться за его слова!\n"
+                        : "- Моб ОБЯЗАН зацепиться за смысл слов игрока (и при желании подколоть за текущую погоду/время суток/обстановку вокруг, если она указана)!\n");
 
         String wordsInstruction = requiredWords.isEmpty()
                 ? "Обязательных слов нет (свободный фристайл)."
@@ -359,7 +379,7 @@ public class GeminiJudgeClient {
 
         String base64Audio = (wavDataOrNull != null) ? Base64.getEncoder().encodeToString(wavDataOrNull) : null;
         String fallbackTranscript = (chatTextOrNull != null) ? "[Чат: " + speakerName + "] " + chatTextOrNull : null;
-        return sendGeminiRequest(cfg, prompt, base64Audio, fallbackTranscript, effectiveWinThreshold, mobName, requiredWords, tabooWord, chatTextOrNull);
+        return sendGeminiRequest(cfg, prompt, base64Audio, fallbackTranscript, effectiveWinThreshold, mobTypeKey, mobName, requiredWords, ruleId, tabooWord, bribeContext, chatTextOrNull);
     }
 
     private static CompletableFuture<JudgeVerdict> sendGeminiRequest(
@@ -368,9 +388,12 @@ public class GeminiJudgeClient {
             String base64AudioOrNull,
             String fallbackTranscriptOrNull,
             int effectiveWinThreshold,
+            String mobTypeKey,
             String mobName,
             List<String> currentWords,
+            String ruleId,
             String tabooWord,
+            String bribeContext,
             String rawChatTextOrNull
     ) {
         return CompletableFuture.supplyAsync(() -> {
@@ -460,14 +483,32 @@ public class GeminiJudgeClient {
                         tabooViolated = true;
                     }
                 }
+                if ("T9_GLITCH".equals(ruleId)) {
+                    transcript = applyT9AutocorrectIfNeeded(transcript);
+                }
+
+                String combinedSpeech = (transcript + " " + (rawChatTextOrNull == null ? "" : rawChatTextOrNull)).toLowerCase(Locale.ROOT);
+                String weakSpotHit = detectMobWeakSpot(mobTypeKey, mobName, combinedSpeech);
+                if (weakSpotHit != null) {
+                    score = Math.min(100, score + 20);
+                }
+
+                int bribeBonus = 0;
+                if (bribeContext != null && !bribeContext.isBlank()) {
+                    if (bribeContext.startsWith("GOOD:")) {
+                        bribeBonus = 15;
+                        score = Math.min(100, score + 15);
+                    } else if (bribeContext.startsWith("TRASH:")) {
+                        bribeBonus = -15;
+                        score = Math.max(5, score - 15);
+                    }
+                }
+
                 if (tabooViolated) {
                     score = Math.max(5, score - 25);
                 }
 
-                boolean win = verdictJson.has("win") ? verdictJson.get("win").getAsBoolean() : (score >= effectiveWinThreshold);
-                if (tabooViolated && score < effectiveWinThreshold) {
-                    win = false;
-                }
+                boolean win = score >= effectiveWinThreshold;
 
                 List<String> used = new ArrayList<>();
                 if (verdictJson.has("used_words") && verdictJson.get("used_words").isJsonArray()) {
@@ -480,6 +521,14 @@ public class GeminiJudgeClient {
                 String comment = verdictJson.has("judge_comment")
                         ? verdictJson.get("judge_comment").getAsString()
                         : "Базар принят по понятиям.";
+                if (weakSpotHit != null) {
+                    comment = "🎯 ПОПАДАНИЕ В БОЛЬНОЕ МЕСТО (" + weakSpotHit + ", +20 баллов)! " + comment;
+                }
+                if (bribeBonus > 0) {
+                    comment = "💰 ЗАНОС В ОБЩАК ЗАСЧИТАН (+15 баллов)! " + comment;
+                } else if (bribeBonus < 0) {
+                    comment = "💩 ПОЗОРНЫЙ ПОДКУП ДЕШЁВКОЙ (-15 баллов)! " + comment;
+                }
                 if (tabooViolated && tabooWord != null && !tabooWord.isBlank()) {
                     comment = "⚠ КОСЯК! Сказал запретное слово «" + tabooWord.toUpperCase(Locale.ROOT) + "» (-25 баллов)! " + comment;
                 }
@@ -579,6 +628,99 @@ public class GeminiJudgeClient {
                 nextDiss,
                 BazarDictionary.pickFreshWords(null, 2, words, 4)
         );
+    }
+
+    private static String detectMobWeakSpot(String mobTypeKey, String mobName, String lowerSpeech) {
+        String key = (mobTypeKey == null ? "" : mobTypeKey).toLowerCase(Locale.ROOT);
+        String name = (mobName == null ? "" : mobName).toLowerCase(Locale.ROOT);
+
+        if (key.contains("creeper") || name.contains("крипер") || name.contains("тротил")) {
+            if (containsAny(lowerSpeech, "кот", "кошк", "оцелот", "зажигалк", "огнив", "порох")) {
+                return "страх котов и зажигалки";
+            }
+        }
+        if (key.contains("enderman") || name.contains("эндер") || name.contains("смотрящий")) {
+            if (containsAny(lowerSpeech, "вод", "дожд", "тыкв", "луж", "ведр")) {
+                return "водобоязнь и тыква";
+            }
+        }
+        if (key.contains("skeleton") || key.contains("stray") || name.contains("скелет") || name.contains("костляв")) {
+            if (containsAny(lowerSpeech, "волк", "собак", "кост", "щит", "солнц")) {
+                return "страх волков и солнца";
+            }
+        }
+        if (key.contains("zombie") || key.contains("husk") || key.contains("drowned") || name.contains("зомби") || name.contains("пахан")) {
+            if (containsAny(lowerSpeech, "солнц", "рассвет", "золот", "яблок", "леч", "мозг")) {
+                return "солнце и лечение";
+            }
+        }
+        if (key.contains("piglin") || name.contains("пиглин") || name.contains("барыга")) {
+            if (containsAny(lowerSpeech, "зомби", "тряс", "верхн", "золот", "свин")) {
+                return "зомбификация и жадность до золота";
+            }
+        }
+        if (key.contains("blaze") || key.contains("magma") || name.contains("ифрит") || name.contains("огнен")) {
+            if (containsAny(lowerSpeech, "снеж", "вод", "холод", "лёд", "лед", "огнестойк")) {
+                return "снежки и ледяная вода";
+            }
+        }
+        if (key.contains("spider") || name.contains("паук") || name.contains("восьмилап")) {
+            if (containsAny(lowerSpeech, "тапок", "тапк", "членистоног", "дихлофос", "утр")) {
+                return "тапок и бич членистоногих";
+            }
+        }
+        if (key.contains("witch") || name.contains("ведьм") || name.contains("бабк")) {
+            if (containsAny(lowerSpeech, "молок", "коров", "бородавк", "нос")) {
+                return "ведро молока против зелий";
+            }
+        }
+        if (key.contains("villager") || name.contains("жител") || name.contains("носат")) {
+            if (containsAny(lowerSpeech, "рейд", "разбойник", "изумруд", "налог", "зомби")) {
+                return "угроза рейда и налоги";
+            }
+        }
+        if (key.contains("iron_golem") || name.contains("голем") || name.contains("вышибал")) {
+            if (containsAny(lowerSpeech, "три блок", "столб", "лав", "ржав", "мак")) {
+                return "три блока вверх";
+            }
+        }
+        if (key.contains("warden") || name.contains("варден") || name.contains("хранител") || name.contains("палач")) {
+            if (containsAny(lowerSpeech, "шерст", "шифт", "слеп", "глух", "краст")) {
+                return "шерсть и полная слепота";
+            }
+        }
+        return null;
+    }
+
+    private static boolean containsAny(String text, String... roots) {
+        for (String r : roots) {
+            if (text.contains(r)) return true;
+        }
+        return false;
+    }
+
+    private static String applyT9AutocorrectIfNeeded(String transcript) {
+        if (transcript == null || transcript.isBlank()) return transcript;
+        Map<String, String> t9Map = Map.of(
+                "авторитет", "паштет",
+                "базар", "банан",
+                "поясни", "понюхай",
+                "уважение", "увлажнение",
+                "фраер", "фрау",
+                "район", "батон",
+                "понятиям", "пельменям",
+                "братан", "баклажан"
+        );
+        String result = transcript;
+        int replacements = 0;
+        for (Map.Entry<String, String> entry : t9Map.entrySet()) {
+            if (result.toLowerCase(Locale.ROOT).contains(entry.getKey())) {
+                result = result.replaceAll("(?i)" + entry.getKey(), entry.getValue() + " [T9]");
+                replacements++;
+                if (replacements >= 2) break;
+            }
+        }
+        return result;
     }
 
     private static String stripMarkdownFences(String text) {

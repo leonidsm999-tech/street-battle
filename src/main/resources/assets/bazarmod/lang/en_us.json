@@ -5,5 +5,6 @@
   "key.bazarmod.open_config": "Open Bazar Battle Settings",
   "key.bazarmod.open_history": "Battle History & Breakdowns",
   "key.bazarmod.switch_ringtone": "Switch Nokia 3310 Ringtone",
-  "category.bazarmod": "Bazar Battle"
+  "category.bazarmod": "Bazar Battle",
+  "key.bazarmod.reject_call": "Reject Incoming Nokia Call"
 }
