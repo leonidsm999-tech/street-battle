@@ -14,7 +14,10 @@ import net.minecraft.command.argument.EntityAnchorArgumentType;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.passive.IronGolemEntity;
 import net.minecraft.entity.projectile.FireworkRocketEntity;
+import net.minecraft.entity.projectile.thrown.EggEntity;
+import net.minecraft.entity.projectile.thrown.SnowballEntity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -62,6 +65,14 @@ public class BazarMod implements ModInitializer {
 
     public static final Identifier BATTLE_THEME_ID = Identifier.of(MOD_ID, "battle_theme");
     public static final SoundEvent BATTLE_THEME_EVENT = SoundEvent.of(BATTLE_THEME_ID);
+    public static final Identifier TRACK_2_ID = Identifier.of(MOD_ID, "track_2");
+    public static final SoundEvent TRACK_2_EVENT = SoundEvent.of(TRACK_2_ID);
+    public static final Identifier TRACK_3_ID = Identifier.of(MOD_ID, "track_3");
+    public static final SoundEvent TRACK_3_EVENT = SoundEvent.of(TRACK_3_ID);
+    public static final Identifier TRACK_4_ID = Identifier.of(MOD_ID, "track_4");
+    public static final SoundEvent TRACK_4_EVENT = SoundEvent.of(TRACK_4_ID);
+    public static final Identifier TRACK_5_ID = Identifier.of(MOD_ID, "track_5");
+    public static final SoundEvent TRACK_5_EVENT = SoundEvent.of(TRACK_5_ID);
 
     private static final Map<UUID, ShowdownSession> ACTIVE_SHOWDOWNS = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> IMMUNE_UNTIL_TICK = new ConcurrentHashMap<>();
@@ -115,7 +126,11 @@ public class BazarMod implements ModInitializer {
         public String currentTabooWord = "";
         public int currentRoundDurationSec;
         public boolean backupCalled = false;
+        public boolean raidTriggered = false;
         public int smokeBreaksUsed = 0;
+        public int incomingCallRoundTriggered = -1;
+        public String bribeContext = "";
+        public long lastCrowdReactionTick = 0L;
 
         public List<String> mobDissLines;
         public List<String> promptWords;
@@ -182,6 +197,10 @@ public class BazarMod implements ModInitializer {
     @Override
     public void onInitialize() {
         Registry.register(Registries.SOUND_EVENT, BATTLE_THEME_ID, BATTLE_THEME_EVENT);
+        Registry.register(Registries.SOUND_EVENT, TRACK_2_ID, TRACK_2_EVENT);
+        Registry.register(Registries.SOUND_EVENT, TRACK_3_ID, TRACK_3_EVENT);
+        Registry.register(Registries.SOUND_EVENT, TRACK_4_ID, TRACK_4_EVENT);
+        Registry.register(Registries.SOUND_EVENT, TRACK_5_ID, TRACK_5_EVENT);
         BazarConfig.get();
         BazarDictionary.ensureLoaded();
         BazarProgressionManager.ensureLoaded();
@@ -346,6 +365,38 @@ public class BazarMod implements ModInitializer {
             });
         });
 
+        // Player failed to reject an incoming Nokia call in time (-10% crowd support!)
+        ServerPlayNetworking.registerGlobalReceiver(BazarNetworking.CallMissedPayload.ID, (payload, context) -> {
+            ServerPlayerEntity player = context.player();
+            MinecraftServer server = player.getServer();
+            if (server == null) return;
+
+            server.execute(() -> {
+                ShowdownSession session = ACTIVE_SHOWDOWNS.get(payload.showdownId());
+                if (session == null || session.evaluating) return;
+                if (!session.primaryPlayerId.equals(player.getUuid()) && !player.getUuid().equals(session.helperPlayerId)) {
+                    return;
+                }
+
+                session.supportGauge = Math.max(0.05f, session.supportGauge - 0.10f);
+                String caller = (payload.callerName() == null || payload.callerName().isBlank()) ? "Мама" : payload.callerName();
+                session.conversationHistory.add("Событие: Игроку позвонила «" + caller + "» прямо во время стрелки, и он не успел сбросить трубку!");
+
+                ServerWorld world = player.getServerWorld();
+                world.playSound(null, player.getBlockPos(), SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 0.9f, 0.7f);
+
+                String banner = "📵 Звонок от «" + caller + "» перебил тебя (-10% поддержки)!";
+                ServerPlayerEntity primary = server.getPlayerManager().getPlayer(session.primaryPlayerId);
+                ServerPlayerEntity helper = session.helperPlayerId != null ? server.getPlayerManager().getPlayer(session.helperPlayerId) : null;
+                if (primary != null) {
+                    ServerPlayNetworking.send(primary, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, banner));
+                }
+                if (helper != null) {
+                    ServerPlayNetworking.send(helper, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, banner));
+                }
+            });
+        });
+
         // Friend joins showdown mid-fight via [G]
         ServerPlayNetworking.registerGlobalReceiver(BazarNetworking.JoinShowdownPayload.ID, (payload, context) -> {
             ServerPlayerEntity helper = context.player();
@@ -484,6 +535,100 @@ public class BazarMod implements ModInitializer {
                         livingSpec.lookAt(EntityAnchorArgumentType.EntityAnchor.EYES, midPoint);
                     }
                 }
+
+                // 1) Check if player threw a Bribe item ("Занести в общак") during this round!
+                if (!session.evaluating && session.bribeContext.isEmpty()) {
+                    Box bribeBox = new Box(midPoint.subtract(4.5, 2.5, 4.5), midPoint.add(4.5, 3.0, 4.5));
+                    List<ItemEntity> droppedItems = world.getEntitiesByClass(ItemEntity.class, bribeBox,
+                            ie -> ie.isAlive() && ie.getItemAge() <= 80 && !ie.getStack().isEmpty());
+                    for (ItemEntity ie : droppedItems) {
+                        ItemStack stack = ie.getStack();
+                        String itemName = stack.getName().getString();
+                        int bribeKind = classifyBribeItem(stack);
+                        if (bribeKind != 0) {
+                            ie.discard();
+                            ServerPlayerEntity helper = session.helperPlayerId != null ? server.getPlayerManager().getPlayer(session.helperPlayerId) : null;
+                            if (bribeKind > 0) {
+                                session.bribeContext = "GOOD: Игрок публично занёс в общак «" + itemName + "» (+15 баллов уважения)";
+                                session.supportGauge = Math.min(0.95f, session.supportGauge + 0.08f);
+                                world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, ie.getX(), ie.getY() + 0.5, ie.getZ(), 18, 0.4, 0.4, 0.4, 0.05);
+                                world.playSound(null, player.getBlockPos(), SoundEvents.ENTITY_EXPERIENCE_ORB_PICKUP, SoundCategory.PLAYERS, 1.0f, 1.2f);
+                                String banner = "💰 Занос в общак («" + itemName + "»): Смотрящий оценил (+15 баллов)!";
+                                ServerPlayNetworking.send(player, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, banner));
+                                if (helper != null) ServerPlayNetworking.send(helper, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, banner));
+                            } else {
+                                session.bribeContext = "TRASH: Игрок попытался подкупить Смотрящего мусором («" + itemName + "») — публичный зашквар (-15 баллов)";
+                                session.supportGauge = Math.max(0.05f, session.supportGauge - 0.10f);
+                                world.spawnParticles(ParticleTypes.ANGRY_VILLAGER, ie.getX(), ie.getY() + 0.5, ie.getZ(), 16, 0.4, 0.4, 0.4, 0.05);
+                                world.playSound(null, player.getBlockPos(), SoundEvents.ENTITY_VILLAGER_NO, SoundCategory.PLAYERS, 1.1f, 0.8f);
+                                String banner = "💩 Позорная взятка («" + itemName + "»): Смотрящий в ярости (-15 баллов)!";
+                                ServerPlayNetworking.send(player, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, banner));
+                                if (helper != null) ServerPlayNetworking.send(helper, new BazarNetworking.SupportNudgePayload(session.id, session.supportGauge, banner));
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                // 2) Live Crowd Defectors ("Зрители-перебежчики") reacting every ~4.5 seconds!
+                if (!session.evaluating && !session.spectatorIds.isEmpty() && now - session.lastCrowdReactionTick >= 90L) {
+                    session.lastCrowdReactionTick = now;
+                    Random rng = new Random();
+                    UUID randomSpecId = session.spectatorIds.get(rng.nextInt(session.spectatorIds.size()));
+                    Entity specEnt = world.getEntity(randomSpecId);
+                    if (specEnt instanceof LivingEntity specLiving && specLiving.isAlive()) {
+                        if (session.supportGauge >= 0.68f) {
+                            // Spectator defects to player's side, steps closer, tosses snacks & cheers!
+                            Vec3d toPlayer = player.getPos().subtract(specLiving.getPos());
+                            if (toPlayer.lengthSquared() > 2.25) {
+                                Vec3d step = toPlayer.normalize().multiply(0.9);
+                                specLiving.refreshPositionAndAngles(specLiving.getX() + step.x, specLiving.getY(), specLiving.getZ() + step.z, specLiving.getYaw(), specLiving.getPitch());
+                            }
+                            ItemStack gift = switch (rng.nextInt(3)) {
+                                case 0 -> new ItemStack(Items.WHEAT_SEEDS, 2);
+                                case 1 -> new ItemStack(Items.BREAD, 1);
+                                default -> new ItemStack(Items.APPLE, 1);
+                            };
+                            ItemEntity giftEntity = new ItemEntity(world, specLiving.getX(), specLiving.getEyeY(), specLiving.getZ(), gift);
+                            Vec3d throwVec = player.getPos().subtract(specLiving.getPos()).normalize().multiply(0.35);
+                            giftEntity.setVelocity(throwVec.x, 0.25, throwVec.z);
+                            giftEntity.setPickupDelay(5);
+                            world.spawnEntity(giftEntity);
+                            world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, specLiving.getX(), specLiving.getEyeY() + 0.3, specLiving.getZ(), 8, 0.3, 0.3, 0.3, 0.02);
+
+                            List<String> cheers = List.of(
+                                    "«Красава, чисто по фактам уделал! Держи семки!»",
+                                    "«Вот это базар! Весь район за тебя топит!»",
+                                    "«Ооо, жёстко разложил, моб аж поплыл!»"
+                            );
+                            player.sendMessage(Text.literal("🗣 ")
+                                    .append(specLiving.getName().copy())
+                                    .append(Text.literal(": " + cheers.get(rng.nextInt(cheers.size()))).formatted(Formatting.GREEN)), false);
+                        } else if (session.supportGauge <= 0.34f) {
+                            // Spectator boos and throws snowballs/eggs at the losing player!
+                            Vec3d dir = player.getEyePos().subtract(specLiving.getEyePos()).normalize();
+                            if (rng.nextBoolean()) {
+                                SnowballEntity sb = new SnowballEntity(world, specLiving);
+                                sb.setVelocity(dir.x, dir.y + 0.12, dir.z, 1.1f, 4.0f);
+                                world.spawnEntity(sb);
+                            } else {
+                                EggEntity egg = new EggEntity(world, specLiving);
+                                egg.setVelocity(dir.x, dir.y + 0.12, dir.z, 1.1f, 4.0f);
+                                world.spawnEntity(egg);
+                            }
+                            world.spawnParticles(ParticleTypes.ANGRY_VILLAGER, specLiving.getX(), specLiving.getEyeY() + 0.3, specLiving.getZ(), 8, 0.3, 0.3, 0.3, 0.02);
+
+                            List<String> boos = List.of(
+                                    "«Фууу, порожняк гонишь! Сливайся!»",
+                                    "«Слабовато, фраер, толпа не верит!»",
+                                    "«Тебя моб по фактам закапывает, проснись!»"
+                            );
+                            player.sendMessage(Text.literal("🗣 ")
+                                    .append(specLiving.getName().copy())
+                                    .append(Text.literal(": " + boos.get(rng.nextInt(boos.size()))).formatted(Formatting.RED)), false);
+                        }
+                    }
+                }
             }
         });
 
@@ -520,12 +665,14 @@ public class BazarMod implements ModInitializer {
 
         // Rounds 2 & 3 can trigger special Street Rules!
         float roll = rng.nextFloat();
-        if (roll < 0.30f) {
+        if (roll < 0.24f) {
             return new RoundRuleSpec("BLITZ", "⚡ БЛИЦ-РАУНД (7 сек • x1.5 к шкале!)", "", 7);
-        } else if (roll < 0.60f) {
+        } else if (roll < 0.48f) {
             String taboo = TABOO_CANDIDATES.get(rng.nextInt(TABOO_CANDIDATES.size()));
             return new RoundRuleSpec("TABOO", "🚫 ТАБУ: НЕ ГОВОРИ «" + taboo.toUpperCase(Locale.ROOT) + "»!", taboo, BazarConfig.get().battleDurationSec);
-        } else if (roll < 0.82f && tier >= 2) {
+        } else if (roll < 0.68f) {
+            return new RoundRuleSpec("T9_GLITCH", "📱 ГЛЮК T9 НА NOKIA (Автозамена коверкает слова!)", "", BazarConfig.get().battleDurationSec);
+        } else if (roll < 0.85f && tier >= 2) {
             return new RoundRuleSpec("FREESTYLE", "🎤 ФРИСТАЙЛ БЕЗ СУФЛЁРА (Чистый импровиз)", "", BazarConfig.get().battleDurationSec);
         } else {
             return new RoundRuleSpec("GEAR_ROAST", "👕 СПРОС ЗА ШМОТ (Отбей наезд на свой инвентарь)", "", BazarConfig.get().battleDurationSec);
@@ -640,8 +787,12 @@ public class BazarMod implements ModInitializer {
 
         String fullDiss = String.join(" ", session.mobDissLines);
         String speakerName = speaker.getName().getString();
+        String envCtx = buildEnvironmentContext(speaker.getServerWorld(), speaker);
+        String roundBribe = session.bribeContext;
+        session.bribeContext = "";
 
         GeminiJudgeClient.evaluateRoundAsync(
+                session.mobTypeKey,
                 session.mobStreetNickname,
                 fullDiss,
                 session.promptWords,
@@ -654,6 +805,9 @@ public class BazarMod implements ModInitializer {
                 session.currentTabooWord,
                 session.playerContext.aiContextNote(),
                 session.playerContext.inventoryRoast(),
+                envCtx,
+                roundBribe,
+                session.raidTriggered,
                 new ArrayList<>(session.conversationHistory),
                 wavOrNull,
                 chatTextOrNull
@@ -699,8 +853,48 @@ public class BazarMod implements ModInitializer {
             List<String> nextDiss = new ArrayList<>(verdict.nextMobDiss());
             List<String> nextWords = new ArrayList<>(verdict.nextPromptWords());
 
-            // 1) Mob Backup ("Позвать старших") if player crushed a regular mob in Round 1 (score >= 80)!
-            if (!session.backupCalled && session.bossTag == null && session.tier <= 2 && verdict.score() >= 80) {
+            ServerPlayerEntity primaryForRaid = server.getPlayerManager().getPlayer(session.primaryPlayerId);
+
+            // 1) Raid / Iron Golem ("Облава / Голем на районе") in the final round when near a village or noise is loud!
+            if (!session.raidTriggered && session.bossTag == null && session.currentRound == session.maxRounds && primaryForRaid != null) {
+                ServerWorld rw = primaryForRaid.getServerWorld();
+                Box villageCheckBox = primaryForRaid.getBoundingBox().expand(42.0);
+                boolean nearVillageOrGolem = !rw.getEntitiesByClass(VillagerEntity.class, villageCheckBox,
+                        v -> v.isAlive() && !session.spectatorIds.contains(v.getUuid())).isEmpty()
+                        || !rw.getEntitiesByClass(IronGolemEntity.class, villageCheckBox, LivingEntity::isAlive).isEmpty();
+                boolean loudNoise = session.supportGauge >= 0.62f || verdict.score() >= 72;
+                float raidChance = nearVillageOrGolem ? 0.55f : (loudNoise ? 0.25f : 0.0f);
+
+                if (new Random().nextFloat() < raidChance) {
+                    session.raidTriggered = true;
+                    session.tier = Math.max(session.tier, 3);
+                    session.mobStreetNickname = "ОБЛАВА: Голем и " + session.mobStreetNickname;
+                    session.tierBadge = "ОБЛАВА 2v1";
+
+                    Vec3d pPos = primaryForRaid.getPos();
+                    IronGolemEntity golem = new IronGolemEntity(EntityType.IRON_GOLEM, rw);
+                    golem.refreshPositionAndAngles(pPos.x + 2.8, pPos.y, pPos.z + 2.2, 0, 0);
+                    golem.setAiDisabled(true);
+                    golem.setInvulnerable(true);
+                    golem.setCustomName(Text.literal("Железный Вышибала (Облава)").formatted(Formatting.RED, Formatting.BOLD));
+                    golem.setCustomNameVisible(true);
+                    if (rw.spawnEntity(golem)) {
+                        session.spectatorIds.add(golem.getUuid());
+                    }
+                    rw.playSound(null, primaryForRaid.getBlockPos(), SoundEvents.BLOCK_BELL_USE, SoundCategory.HOSTILE, 1.4f, 0.85f);
+                    primaryForRaid.sendMessage(Text.literal("🚨 ОБЛАВА НА РАЙОНЕ! В спор ворвался Железный Вышибала — отмазывайся сразу от двоих!")
+                            .formatted(Formatting.RED, Formatting.BOLD), false);
+
+                    nextDiss = List.of(
+                            "🚨 СТОЯТЬ, ОБЛАВА! Чё за ночной шум и крики на весь район?!",
+                            "Вы тут вдвоём беспредел устроили — щас оба пояснять будете!",
+                            "Отмазывайся сразу перед районом и патрулём, фраер!"
+                    );
+                }
+            }
+
+            // 2) Mob Backup ("Позвать старших") if player crushed a regular mob in Round 1 (score >= 80)!
+            if (!session.raidTriggered && !session.backupCalled && session.bossTag == null && session.tier <= 2 && verdict.score() >= 80) {
                 session.backupCalled = true;
                 session.tier = 3;
                 session.mobStreetNickname = "Старший Брат (" + session.mobName + ")";
@@ -762,6 +956,16 @@ public class BazarMod implements ModInitializer {
                         session.currentTabooWord
                 ));
             }
+            if (session.incomingCallRoundTriggered < 0 && new Random().nextFloat() < 0.22f) {
+                session.incomingCallRoundTriggered = session.currentRound;
+                List<String> callers = List.of("Мама", "Брательник", "Дядя Витя", "Военкомат");
+                String caller = callers.get(new Random().nextInt(callers.size()));
+                ServerPlayerEntity targetSpeaker = server.getPlayerManager().getPlayer(activeSpeaker);
+                if (targetSpeaker != null) {
+                    ServerPlayNetworking.send(targetSpeaker, new BazarNetworking.IncomingCallPayload(session.id, caller));
+                }
+            }
+
             if (helper != null) {
                 ServerPlayNetworking.send(helper, new BazarNetworking.RoundUpdatePayload(
                         session.id,
@@ -803,6 +1007,50 @@ public class BazarMod implements ModInitializer {
                 List.of()
         );
         finishShowdown(server, session, finalVerdict, isDraw);
+    }
+
+    private int classifyBribeItem(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return 0;
+        Identifier id = Registries.ITEM.getId(stack.getItem());
+        if ("psychedelicraft".equals(id.getNamespace())) {
+            return 1; // Alcohol / cigarettes / joints are respected bribes!
+        }
+        if (stack.isOf(Items.EMERALD) || stack.isOf(Items.EMERALD_BLOCK)
+                || stack.isOf(Items.DIAMOND) || stack.isOf(Items.DIAMOND_BLOCK)
+                || stack.isOf(Items.GOLD_INGOT) || stack.isOf(Items.GOLD_BLOCK)
+                || stack.isOf(Items.GOLDEN_APPLE) || stack.isOf(Items.ENCHANTED_GOLDEN_APPLE)
+                || stack.isOf(Items.CAKE) || stack.isOf(Items.COOKED_BEEF)) {
+            return 1;
+        }
+        if (stack.isOf(Items.DIRT) || stack.isOf(Items.COBBLESTONE)
+                || stack.isOf(Items.ROTTEN_FLESH) || stack.isOf(Items.POISONOUS_POTATO)
+                || stack.isOf(Items.SAND) || stack.isOf(Items.GRAVEL)
+                || stack.isOf(Items.STICK) || stack.isOf(Items.DEAD_BUSH)) {
+            return -1;
+        }
+        return 0;
+    }
+
+    private String buildEnvironmentContext(ServerWorld world, ServerPlayerEntity player) {
+        List<String> notes = new ArrayList<>();
+        if (world.isThundering()) {
+            notes.add("на улице гремит гроза и льёт ливень");
+        } else if (world.isRaining()) {
+            notes.add("идёт дождь, игрок мокнет под дождём");
+        }
+        if (world.isNight()) {
+            notes.add("глубокая ночь на районе");
+        }
+        if (player.isOnFire()) {
+            notes.add("игрок прямо сейчас горит в огне");
+        }
+        if (player.isTouchingWater()) {
+            notes.add("игрок стоит по пояс в воде");
+        }
+        if (player.getHealth() <= 6.0f) {
+            notes.add("игрок еле живой (осталось меньше 3 сердечек HP)");
+        }
+        return String.join(", ", notes);
     }
 
     private String getKryshaDisplayName(String bossTag) {
@@ -1048,6 +1296,13 @@ public class BazarMod implements ModInitializer {
                 cfg.battleDurationSec,
                 world.getTime()
         );
+        if (new Random().nextFloat() < 0.20f) {
+            session.incomingCallRoundTriggered = 1;
+            List<String> callers = List.of("Мама", "Брательник", "Дядя Витя", "Неизвестный");
+            String caller = callers.get(new Random().nextInt(callers.size()));
+            ServerPlayNetworking.send(player, new BazarNetworking.IncomingCallPayload(session.id, caller));
+        }
+
         if (duoPartner != null) {
             session.helperPlayerId = duoPartner.getUuid();
         }

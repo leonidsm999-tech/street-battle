@@ -15,42 +15,25 @@ public class BattleMusicSoundInstance extends MovingSoundInstance {
     public record RingtoneOption(String id, String displayName, String shortTag) {}
 
     public static final List<RingtoneOption> RINGTONES = List.of(
-            new RingtoneOption("battle_theme", "1. Основной бит (MP3)", "БИТ"),
-            new RingtoneOption("nokia_tune", "2. Nokia Tune (3310)", "NOKIA"),
-            new RingtoneOption("bumer", "3. Мобильник (Бумер)", "БУМЕР"),
-            new RingtoneOption("brigada", "4. Бригада (8-bit)", "БРИГАДА"),
-            new RingtoneOption("pigstep", "5. Pigstep (Незер)", "PIGSTEP"),
-            new RingtoneOption("silent", "6. Без мелодии (Тихо)", "ТИХО")
+            new RingtoneOption("battle_theme", "1. battle_theme.mp3", "ТРЕК 1"),
+            new RingtoneOption("track_2", "2. track_2.mp3", "ТРЕК 2"),
+            new RingtoneOption("track_3", "3. track_3.mp3", "ТРЕК 3"),
+            new RingtoneOption("track_4", "4. track_4.mp3", "ТРЕК 4"),
+            new RingtoneOption("track_5", "5. track_5.mp3", "ТРЕК 5"),
+            new RingtoneOption("nokia_tune", "6. Nokia Tune (3310)", "NOKIA"),
+            new RingtoneOption("silent", "7. Без музыки (Тихо)", "ТИХО")
     );
 
-    // Note Block pitch helper: semitones relative to F#3 (0..24), where 6 = C4, 18 = C5
     private static float nbPitch(int semitone) {
         int clamped = Math.max(0, Math.min(24, semitone));
         return (float) Math.pow(2.0, (clamped - 12) / 12.0);
     }
 
-    // Classic Nokia Tune (Grande Valse) in semitones [semitone, durationTicks]
     private static final int[][] MELODY_NOKIA_TUNE = {
             {22, 3}, {20, 3}, {12, 6}, {14, 6},
             {19, 3}, {17, 3}, {9, 6},  {11, 6},
             {17, 3}, {15, 3}, {7, 6},  {11, 6},
             {15, 12}, {-1, 10}
-    };
-
-    // "Мобильник" (Бумер) 8-bit motif [semitone, durationTicks]
-    private static final int[][] MELODY_BUMER = {
-            {10, 4}, {13, 8}, {-1, 2},
-            {13, 4}, {15, 4}, {13, 4}, {12, 4}, {10, 8}, {-1, 4},
-            {10, 4}, {13, 8}, {-1, 2},
-            {13, 4}, {17, 4}, {15, 4}, {13, 4}, {15, 10}, {-1, 8}
-    };
-
-    // "Бригада" 8-bit motif [semitone, durationTicks]
-    private static final int[][] MELODY_BRIGADA = {
-            {10, 6}, {13, 6}, {17, 8}, {15, 4}, {13, 6}, {12, 6},
-            {10, 10}, {-1, 4},
-            {10, 6}, {13, 6}, {18, 8}, {17, 4}, {15, 6}, {13, 6},
-            {15, 10}, {-1, 8}
     };
 
     private static BattleMusicSoundInstance previewInstance = null;
@@ -70,9 +53,7 @@ public class BattleMusicSoundInstance extends MovingSoundInstance {
     public BattleMusicSoundInstance(String ringtoneId, int maxDurationTicks) {
         super(resolveBackingSound(ringtoneId), SoundCategory.RECORDS, SoundInstance.createRandom());
         this.ringtoneId = (ringtoneId == null || ringtoneId.isBlank()) ? "battle_theme" : ringtoneId;
-        this.isChiptune = "nokia_tune".equals(this.ringtoneId)
-                || "bumer".equals(this.ringtoneId)
-                || "brigada".equals(this.ringtoneId);
+        this.isChiptune = "nokia_tune".equals(this.ringtoneId);
         this.maxDurationTicks = maxDurationTicks;
 
         this.repeat = !this.isChiptune && !"silent".equals(this.ringtoneId);
@@ -87,10 +68,14 @@ public class BattleMusicSoundInstance extends MovingSoundInstance {
     }
 
     private static SoundEvent resolveBackingSound(String id) {
-        if ("pigstep".equals(id)) {
-            return SoundEvents.MUSIC_DISC_PIGSTEP.value();
-        }
-        return BazarMod.BATTLE_THEME_EVENT;
+        if (id == null) return BazarMod.BATTLE_THEME_EVENT;
+        return switch (id) {
+            case "track_2" -> BazarMod.TRACK_2_EVENT;
+            case "track_3" -> BazarMod.TRACK_3_EVENT;
+            case "track_4" -> BazarMod.TRACK_4_EVENT;
+            case "track_5" -> BazarMod.TRACK_5_EVENT;
+            default -> BazarMod.BATTLE_THEME_EVENT;
+        };
     }
 
     public static RingtoneOption getOption(String id) {
@@ -112,7 +97,7 @@ public class BattleMusicSoundInstance extends MovingSoundInstance {
     public static void playPreview(MinecraftClient client, String ringtoneId) {
         stopPreview(client);
         if (client == null || "silent".equals(ringtoneId)) return;
-        previewInstance = new BattleMusicSoundInstance(ringtoneId, 90); // 4.5 sec preview
+        previewInstance = new BattleMusicSoundInstance(ringtoneId, 100); // 5.0 sec preview
         client.getSoundManager().play(previewInstance);
     }
 
@@ -160,14 +145,8 @@ public class BattleMusicSoundInstance extends MovingSoundInstance {
             return;
         }
 
-        int[][] seq = switch (this.ringtoneId) {
-            case "bumer" -> MELODY_BUMER;
-            case "brigada" -> MELODY_BRIGADA;
-            default -> MELODY_NOKIA_TUNE;
-        };
-
-        int[] note = seq[stepIndex % seq.length];
-        stepIndex = (stepIndex + 1) % seq.length;
+        int[] note = MELODY_NOKIA_TUNE[stepIndex % MELODY_NOKIA_TUNE.length];
+        stepIndex = (stepIndex + 1) % MELODY_NOKIA_TUNE.length;
         int semitone = note[0];
         stepTicksLeft = Math.max(1, note[1] - 1);
 

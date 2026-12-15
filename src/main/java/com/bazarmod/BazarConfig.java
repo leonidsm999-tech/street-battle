@@ -90,7 +90,7 @@ public class BazarConfig {
                 "# Минимальный балл (из 100) для победы в базаре",
                 "min_win_score=" + Math.max(1, Math.min(100, minWinScore)),
                 "",
-                "# Мелодия звонка Nokia 3310 (battle_theme, nokia_tune, bumer, brigada, pigstep, silent)",
+                "# Слот трека из папки raw_audio/ (battle_theme, track_2, track_3, track_4, track_5, nokia_tune, silent)",
                 "ringtone_id=" + (ringtoneId == null || ringtoneId.isBlank() ? "battle_theme" : ringtoneId.trim()),
                 "",
                 "# Озвучка голосом (TTS) для моба и Смотрящего",

@@ -7,5 +7,41 @@
         "stream": true
       }
     ]
+  },
+  "track_2": {
+    "subtitle": "subtitles.bazarmod.battle_theme",
+    "sounds": [
+      {
+        "name": "bazarmod:track_2",
+        "stream": true
+      }
+    ]
+  },
+  "track_3": {
+    "subtitle": "subtitles.bazarmod.battle_theme",
+    "sounds": [
+      {
+        "name": "bazarmod:track_3",
+        "stream": true
+      }
+    ]
+  },
+  "track_4": {
+    "subtitle": "subtitles.bazarmod.battle_theme",
+    "sounds": [
+      {
+        "name": "bazarmod:track_4",
+        "stream": true
+      }
+    ]
+  },
+  "track_5": {
+    "subtitle": "subtitles.bazarmod.battle_theme",
+    "sounds": [
+      {
+        "name": "bazarmod:track_5",
+        "stream": true
+      }
+    ]
   }
 }
