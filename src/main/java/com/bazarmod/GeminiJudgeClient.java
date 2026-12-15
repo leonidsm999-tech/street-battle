@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class GeminiJudgeClient {
     public record JudgeVerdict(
@@ -28,25 +29,45 @@ public class GeminiJudgeClient {
     ) {}
 
     public record ConnectionTestResult(boolean ok, String message) {}
+    private record ModelHttpResult(HttpResponse<String> response, String modelUsed) {}
 
     private static final Gson GSON = new Gson();
-    private static final List<String> FALLBACK_MODELS = List.of(
+
+    // Prioritized pool of fast, high-RPM free-tier Gemini models
+    public static final List<String> MODEL_POOL = List.of(
+            "gemini-3.5-flash-lite",
             "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
             "gemini-flash-latest"
     );
 
-    private static HttpClient createClient(String proxyHost, int proxyPort) {
-        HttpClient.Builder builder = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(20));
-        if (proxyHost != null && !proxyHost.isBlank() && proxyPort > 0) {
-            builder.proxy(ProxySelector.of(new InetSocketAddress(proxyHost.trim(), proxyPort)));
-        }
-        return builder.build();
+    private static final Map<String, HttpClient> CLIENT_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Long> MODEL_COOLDOWN_UNTIL = new ConcurrentHashMap<>();
+    private static volatile String lastWorkingModel = null;
+
+    public static void resetModelCooldowns() {
+        MODEL_COOLDOWN_UNTIL.clear();
+        lastWorkingModel = null;
     }
 
-    private static boolean isRetryableStatus(int code) {
-        return code == 503 || code == 429 || code == 500 || code == 502 || code == 504;
+    private static HttpClient getOrCreateClient(String proxyHost, int proxyPort) {
+        String key = (proxyHost == null ? "" : proxyHost.trim()) + ":" + Math.max(0, proxyPort);
+        return CLIENT_CACHE.computeIfAbsent(key, k -> {
+            HttpClient.Builder builder = HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .connectTimeout(Duration.ofSeconds(12));
+            if (proxyHost != null && !proxyHost.isBlank() && proxyPort > 0) {
+                builder.proxy(ProxySelector.of(new InetSocketAddress(proxyHost.trim(), proxyPort)));
+            }
+            return builder.build();
+        });
+    }
+
+    private static boolean isSwitchableStatus(int code) {
+        return code == 429 || code == 503 || code == 404 || code == 400 || code == 500 || code == 502 || code == 504;
     }
 
     private static String extractApiErrorMessage(int statusCode, String body) {
@@ -58,41 +79,69 @@ public class GeminiJudgeClient {
             }
         } catch (Exception ignored) {}
         if (statusCode == 503) {
-            return "503 (Модель перегружена на стороне Google)";
+            return "503 (Все модели временно перегружены)";
         }
         if (statusCode == 429) {
-            return "429 (Слишком много запросов в минуту — подожди 10 сек)";
+            return "429 (Лимит RPM исчерпан на всех моделях — пауза 15 сек)";
         }
         return msg;
     }
 
-    private static HttpResponse<String> sendWithRetries(
+    private static List<String> buildOrderedCandidates(String rawPrimaryModel) {
+        long now = System.currentTimeMillis();
+        LinkedHashSet<String> all = new LinkedHashSet<>();
+
+        String primary = rawPrimaryModel == null ? "" : rawPrimaryModel.trim();
+        boolean isAuto = primary.isEmpty() || "auto".equalsIgnoreCase(primary);
+
+        if (!isAuto) {
+            all.add(primary);
+        }
+        String sticky = lastWorkingModel;
+        if (sticky != null && !sticky.isBlank()) {
+            all.add(sticky);
+        }
+        all.addAll(MODEL_POOL);
+
+        List<String> ready = new ArrayList<>();
+        List<String> cooling = new ArrayList<>();
+        for (String m : all) {
+            long until = MODEL_COOLDOWN_UNTIL.getOrDefault(m.toLowerCase(Locale.ROOT), 0L);
+            if (now >= until) {
+                ready.add(m);
+            } else {
+                cooling.add(m);
+            }
+        }
+
+        cooling.sort(Comparator.comparingLong(m -> MODEL_COOLDOWN_UNTIL.getOrDefault(m.toLowerCase(Locale.ROOT), 0L)));
+
+        List<String> ordered = new ArrayList<>(ready);
+        ordered.addAll(cooling);
+        return ordered;
+    }
+
+    private static ModelHttpResult sendWithSmartRouting(
             String proxyHost,
             int proxyPort,
             String apiKey,
             String primaryModel,
             String jsonBody,
-            int maxAttempts,
+            int maxDistinctModels,
             Duration requestTimeout
     ) throws Exception {
-        List<String> modelSequence = new ArrayList<>();
-        modelSequence.add(primaryModel);
-        modelSequence.add(primaryModel);
-        for (String fb : FALLBACK_MODELS) {
-            if (!fb.equalsIgnoreCase(primaryModel)) {
-                modelSequence.add(fb);
-            }
-        }
+        List<String> candidates = buildOrderedCandidates(primaryModel);
+        int limit = Math.min(candidates.size(), Math.max(2, maxDistinctModels));
 
+        HttpClient client = getOrCreateClient(proxyHost, proxyPort);
         HttpResponse<String> lastResponse = null;
+        String lastModelTried = candidates.get(0);
         Exception lastException = null;
 
-        int totalTries = Math.max(maxAttempts, modelSequence.size());
-        for (int attempt = 1; attempt <= totalTries; attempt++) {
-            String currentModel = modelSequence.get(Math.min(attempt - 1, modelSequence.size() - 1));
+        for (int i = 0; i < limit; i++) {
+            String currentModel = candidates.get(i);
+            lastModelTried = currentModel;
             try {
-                HttpClient client = createClient(proxyHost, proxyPort);
-
                 String url = "https://generativelanguage.googleapis.com/v1beta/models/"
                         + currentModel + ":generateContent?key=" + apiKey;
 
@@ -105,29 +154,42 @@ public class GeminiJudgeClient {
 
                 HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 lastResponse = response;
+                int code = response.statusCode();
 
-                if (response.statusCode() == 200) {
-                    return response;
+                if (code == 200) {
+                    MODEL_COOLDOWN_UNTIL.remove(currentModel.toLowerCase(Locale.ROOT));
+                    lastWorkingModel = currentModel;
+                    return new ModelHttpResult(response, currentModel);
                 }
 
-                boolean canRetry = isRetryableStatus(response.statusCode())
-                        || (response.statusCode() == 404 && attempt > 1);
+                if (code == 401 || code == 403) {
+                    return new ModelHttpResult(response, currentModel);
+                }
 
-                if (canRetry && attempt < totalTries) {
-                    BazarMod.LOGGER.warn("Gemini API returned {} on model {} (attempt {}/{}), retrying...",
-                            response.statusCode(), currentModel, attempt, totalTries);
-                    Thread.sleep(1200L * attempt);
+                if (isSwitchableStatus(code) && i + 1 < limit) {
+                    long cooldownMs = switch (code) {
+                        case 429 -> 40_000L;   // RPM limit -> skip this model for 40s and switch immediately!
+                        case 404 -> 600_000L;  // Model unavailable -> skip for 10m
+                        case 503 -> 15_000L;   // Overloaded -> skip for 15s
+                        default -> 10_000L;
+                    };
+                    MODEL_COOLDOWN_UNTIL.put(currentModel.toLowerCase(Locale.ROOT), System.currentTimeMillis() + cooldownMs);
+                    BazarMod.LOGGER.warn("Model {} returned HTTP {} — switching immediately to {} ({}/{})",
+                            currentModel, code, candidates.get(i + 1), i + 2, limit);
+                    if (code >= 500) {
+                        Thread.sleep(150L);
+                    }
                     continue;
                 }
 
-                return response;
+                return new ModelHttpResult(response, currentModel);
             } catch (Exception e) {
                 lastException = e;
-                if (attempt < totalTries) {
-                    BazarMod.LOGGER.warn("Gemini API network error ({}: {}) on attempt {}/{}, retrying...",
-                            e.getClass().getSimpleName(), e.getMessage(), attempt, totalTries);
+                if (i + 1 < limit) {
+                    BazarMod.LOGGER.warn("Network error on {} ({}: {}), trying next model {}...",
+                            currentModel, e.getClass().getSimpleName(), e.getMessage(), candidates.get(i + 1));
                     try {
-                        Thread.sleep(1200L * attempt);
+                        Thread.sleep(250L);
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                         throw e;
@@ -137,7 +199,7 @@ public class GeminiJudgeClient {
         }
 
         if (lastResponse != null) {
-            return lastResponse;
+            return new ModelHttpResult(lastResponse, lastModelTried);
         }
         throw lastException != null ? lastException : new RuntimeException("Unknown Gemini connection failure");
     }
@@ -149,7 +211,7 @@ public class GeminiJudgeClient {
             int proxyPort
     ) {
         String apiKey = rawApiKey == null ? "" : rawApiKey.trim();
-        String model = (rawModel == null || rawModel.isBlank()) ? "gemini-3.8-flash" : rawModel.trim();
+        String model = (rawModel == null || rawModel.isBlank()) ? "auto" : rawModel.trim();
         String proxyHost = rawProxyHost == null ? "" : rawProxyHost.trim();
 
         if (apiKey.isEmpty()) {
@@ -157,6 +219,8 @@ public class GeminiJudgeClient {
                     new ConnectionTestResult(false, "❌ Вставь API ключ в поле выше!")
             );
         }
+
+        resetModelCooldowns();
 
         return CompletableFuture.supplyAsync(() -> {
             long startMs = System.currentTimeMillis();
@@ -181,15 +245,16 @@ public class GeminiJudgeClient {
                 requestBody.add("contents", contents);
                 requestBody.add("generationConfig", genConfig);
 
-                HttpResponse<String> response = sendWithRetries(
+                ModelHttpResult res = sendWithSmartRouting(
                         proxyHost,
                         proxyPort,
                         apiKey,
                         model,
                         GSON.toJson(requestBody),
-                        3,
-                        Duration.ofSeconds(25)
+                        5,
+                        Duration.ofSeconds(18)
                 );
+                HttpResponse<String> response = res.response();
                 long elapsedMs = System.currentTimeMillis() - startMs;
 
                 if (response.statusCode() == 200) {
@@ -202,9 +267,9 @@ public class GeminiJudgeClient {
                                 .getAsJsonArray("parts")
                                 .get(0).getAsJsonObject()
                                 .get("text").getAsString().trim();
-                        if (reply.length() > 24) reply = reply.substring(0, 24) + "...";
+                        if (reply.length() > 16) reply = reply.substring(0, 16) + "...";
                     } catch (Exception ignored) {}
-                    return new ConnectionTestResult(true, "✅ Связь есть! (" + elapsedMs + " мс) Ответ: " + reply);
+                    return new ConnectionTestResult(true, "✅ " + res.modelUsed() + " (" + elapsedMs + " мс): " + reply);
                 }
 
                 String apiErrMsg = extractApiErrorMessage(response.statusCode(), response.body());
@@ -428,16 +493,17 @@ public class GeminiJudgeClient {
                 requestBody.add("contents", contents);
                 requestBody.add("generationConfig", genConfig);
 
-                String model = (cfg.model == null || cfg.model.isBlank()) ? "gemini-3.8-flash" : cfg.model.trim();
-                HttpResponse<String> response = sendWithRetries(
+                String model = (cfg.model == null || cfg.model.isBlank()) ? "auto" : cfg.model.trim();
+                ModelHttpResult routed = sendWithSmartRouting(
                         cfg.proxyHost,
                         cfg.proxyPort,
                         cfg.apiKey.trim(),
                         model,
                         GSON.toJson(requestBody),
-                        4,
-                        Duration.ofSeconds(60)
+                        6,
+                        Duration.ofSeconds(40)
                 );
+                HttpResponse<String> response = routed.response();
 
                 if (response.statusCode() != 200) {
                     BazarMod.LOGGER.error("Gemini API error ({}): {}", response.statusCode(), response.body());

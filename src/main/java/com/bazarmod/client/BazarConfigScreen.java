@@ -77,11 +77,27 @@ public class BazarConfigScreen extends Screen {
                 .build());
         y += rowStep;
 
-        // 2. Gemini Model
-        this.modelField = new TextFieldWidget(this.textRenderer, leftX, y, fieldW, 16, Text.literal("Модель Gemini"));
+        // 2. Gemini Model + Quick Preset Switcher [↻]
+        this.modelField = new TextFieldWidget(this.textRenderer, leftX, y, fieldW - 26, 16, Text.literal("Модель Gemini"));
         this.modelField.setMaxLength(100);
         this.modelField.setText(cfg.model);
+        this.modelField.setPlaceholder(Text.literal("auto (автовыбор свободной модели)"));
         this.addDrawableChild(this.modelField);
+
+        this.addDrawableChild(ButtonWidget.builder(Text.literal("↻"), btn -> {
+            java.util.List<String> presets = java.util.List.of(
+                    "auto",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.8-flash",
+                    "gemini-3.6-flash",
+                    "gemini-3.1-flash-lite",
+                    "gemini-2.5-flash-lite"
+            );
+            String cur = this.modelField.getText().trim();
+            int idx = presets.indexOf(cur);
+            String next = presets.get((idx + 1) % presets.size());
+            this.modelField.setText(next);
+        }).dimensions(leftX + fieldW - 22, y - 1, 22, 18).build());
         y += rowStep;
 
         // 3. Proxy Host & Port
@@ -193,7 +209,8 @@ public class BazarConfigScreen extends Screen {
         BattleMusicSoundInstance.stopPreview(this.client);
         BazarConfig cfg = BazarConfig.get();
         cfg.apiKey = this.apiKeyField.getText().trim();
-        cfg.model = this.modelField.getText().trim().isEmpty() ? "gemini-3.8-flash" : this.modelField.getText().trim();
+        cfg.model = this.modelField.getText().trim().isEmpty() ? "auto" : this.modelField.getText().trim();
+        GeminiJudgeClient.resetModelCooldowns();
         cfg.proxyHost = this.proxyHostField.getText().trim();
         cfg.proxyPort = parseSafeInt(this.proxyPortField.getText(), 0, 0, 65535);
         cfg.battleDurationSec = parseSafeInt(this.durationField.getText(), 15, 5, 30);
