@@ -15,11 +15,12 @@ public class BazarConfig {
     public int battleDurationSec = 15;
     public int minWinScore = 50;
     public boolean mockMode = false;
+    public String ringtoneId = "battle_theme";
 
     // TTS (Voice) settings
-    public boolean ttsEnabled = true;
-    public String ttsVoice = "auto"; // auto, ru-RU-DmitryNeural, ru-RU-SvetlanaNeural, windows-sapi
-    public int ttsRate = 15; // -30..50
+    public boolean ttsEnabled = false;
+    public String ttsVoice = "auto";
+    public int ttsRate = 15;
 
     private static BazarConfig INSTANCE;
 
@@ -53,7 +54,9 @@ public class BazarConfig {
                 cfg.battleDurationSec = Math.max(5, Math.min(30, parseInt(props.getProperty("battle_duration_sec", "15"), 15)));
                 cfg.minWinScore = Math.max(1, Math.min(100, parseInt(props.getProperty("min_win_score", "50"), 50)));
                 cfg.mockMode = Boolean.parseBoolean(props.getProperty("mock_mode", "false").trim());
-                cfg.ttsEnabled = Boolean.parseBoolean(props.getProperty("tts_enabled", "true").trim());
+                cfg.ringtoneId = props.getProperty("ringtone_id", "battle_theme").trim();
+                if (cfg.ringtoneId.isEmpty()) cfg.ringtoneId = "battle_theme";
+                cfg.ttsEnabled = Boolean.parseBoolean(props.getProperty("tts_enabled", "false").trim());
                 cfg.ttsVoice = props.getProperty("tts_voice", "auto").trim();
                 cfg.ttsRate = Math.max(-30, Math.min(50, parseInt(props.getProperty("tts_rate", "15"), 15)));
             } catch (Exception e) {
@@ -86,6 +89,9 @@ public class BazarConfig {
                 "",
                 "# Минимальный балл (из 100) для победы в базаре",
                 "min_win_score=" + Math.max(1, Math.min(100, minWinScore)),
+                "",
+                "# Мелодия звонка Nokia 3310 (battle_theme, nokia_tune, bumer, brigada, pigstep, silent)",
+                "ringtone_id=" + (ringtoneId == null || ringtoneId.isBlank() ? "battle_theme" : ringtoneId.trim()),
                 "",
                 "# Озвучка голосом (TTS) для моба и Смотрящего",
                 "tts_enabled=" + ttsEnabled,

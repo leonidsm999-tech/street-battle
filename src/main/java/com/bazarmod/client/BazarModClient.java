@@ -1,5 +1,6 @@
 package com.bazarmod.client;
 
+import com.bazarmod.BazarConfig;
 import com.bazarmod.BazarNetworking;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -26,6 +27,7 @@ public class BazarModClient implements ClientModInitializer {
     private static KeyBinding smokeBreakKey;
     private static KeyBinding openConfigKey;
     private static KeyBinding openHistoryKey;
+    private static KeyBinding switchRingtoneKey;
     private static BattleMusicSoundInstance activeMusic;
 
     private enum BattlePhase {
@@ -119,6 +121,13 @@ public class BazarModClient implements ClientModInitializer {
                 "category.bazarmod"
         ));
 
+        switchRingtoneKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.bazarmod.switch_ringtone",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_M,
+                "category.bazarmod"
+        ));
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (openConfigKey.wasPressed()) {
                 if (client.currentScreen == null) {
@@ -142,6 +151,21 @@ public class BazarModClient implements ClientModInitializer {
             while (smokeBreakKey.wasPressed()) {
                 if ((phase == BattlePhase.MOB_ROUND || phase == BattlePhase.PLAYER_ROUND) && activeShowdownId != null) {
                     ClientPlayNetworking.send(new BazarNetworking.SmokeBreakPayload(activeShowdownId));
+                }
+            }
+
+            while (switchRingtoneKey.wasPressed()) {
+                BazarConfig cfg = BazarConfig.get();
+                cfg.ringtoneId = BattleMusicSoundInstance.getNextRingtoneId(cfg.ringtoneId);
+                cfg.save();
+                BattleMusicSoundInstance.RingtoneOption opt = BattleMusicSoundInstance.getOption(cfg.ringtoneId);
+                if (activeMusic != null) {
+                    startBattleMusic(client);
+                } else {
+                    BattleMusicSoundInstance.playPreview(client, cfg.ringtoneId);
+                }
+                if (client.player != null) {
+                    client.player.sendMessage(Text.literal("♪ Мелодия Nokia 3310: §a" + opt.displayName()), true);
                 }
             }
 
@@ -359,7 +383,12 @@ public class BazarModClient implements ClientModInitializer {
 
     private static void startBattleMusic(MinecraftClient client) {
         stopBattleMusic(client);
-        activeMusic = new BattleMusicSoundInstance();
+        BattleMusicSoundInstance.stopPreview(client);
+        String toneId = BazarConfig.get().ringtoneId;
+        if ("silent".equals(toneId)) {
+            return;
+        }
+        activeMusic = new BattleMusicSoundInstance(toneId);
         client.getSoundManager().play(activeMusic);
     }
 
@@ -677,7 +706,8 @@ public class BazarModClient implements ClientModInitializer {
             // Bottom Nokia Soft-Keys Bar
             int softY = py + phoneH - 12;
             ctx.fill(px + 3, softY - 2, px + phoneW - 3, softY - 1, inkColor);
-            drawLcdText(ctx, tr, "Опции", px + 8, softY, inkColor);
+            String toneTag = "♪" + BattleMusicSoundInstance.getOption(BazarConfig.get().ringtoneId).shortTag() + " [M]";
+            drawLcdText(ctx, tr, toneTag, px + 8, softY, inkColor);
             drawLcdCentered(ctx, tr, "[ ОТВЕТИТЬ ]", centerX, softY, inkColor);
             String rightSoft = "Сброс";
             drawLcdText(ctx, tr, rightSoft, px + phoneW - 8 - tr.getWidth(rightSoft), softY, inkColor);

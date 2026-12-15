@@ -99,14 +99,19 @@ public class BazarHistoryScreen extends Screen {
     }
 
     @Override
-    public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
-        int centerX = this.width / 2;
+    public void renderBackground(DrawContext ctx, int mouseX, int mouseY, float delta) {
+        // Override default 1.21.1 Gaussian menu blur so the Nokia 3310 SMS Archive stays 100% crisp!
+        ctx.fill(0, 0, this.width, this.height, 0x7A080A0F);
 
         // Outer Nokia phone casing + silver faceplate
         ctx.fill(10, 5, this.width - 10, this.height - 4, NOKIA_CASING_DARK);
         ctx.drawBorder(10, 5, this.width - 20, this.height - 9, NOKIA_CASING_EDGE);
         ctx.fill(15, 22, this.width - 15, this.height - 32, NOKIA_SILVER_PLATE);
+    }
 
+    @Override
+    public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
+        int centerX = this.width / 2;
         super.render(ctx, mouseX, mouseY, delta);
 
         String clock = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
