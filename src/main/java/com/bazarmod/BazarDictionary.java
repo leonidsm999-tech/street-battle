@@ -35,11 +35,15 @@ public class BazarDictionary {
     private static final Map<String, BossProfile> BOSS_PROFILES = new HashMap<>();
     private static final Map<String, String> MOB_NICKNAMES = new HashMap<>();
     private static final Map<String, List<List<String>>> MOB_DISSES = new HashMap<>();
+    private static final Map<String, String> BABY_NICKNAMES = new HashMap<>();
+    private static final Map<String, List<List<String>>> BABY_DISSES = new HashMap<>();
+    private static final List<List<String>> BABY_GENERAL_DISSES = new ArrayList<>();
     private static final Map<Integer, String> TIER_BADGES = new HashMap<>();
     private static final Map<Integer, List<List<String>>> TIER_DISSES = new HashMap<>();
     private static final Map<Integer, List<String>> TIER_WORDS = new HashMap<>();
 
-    private static final Map<String, Deque<Integer>> RECENT_DISS_HISTORY = new ConcurrentHashMap<>();
+    private static final Map<String, Deque<String>> RECENT_DISS_SIGNATURES = new ConcurrentHashMap<>();
+    private static final Deque<String> GLOBAL_RECENT_SIGNATURES = new ArrayDeque<>();
     private static final Random RANDOM = new Random();
     private static boolean loaded = false;
 
@@ -78,6 +82,23 @@ public class BazarDictionary {
                         MOB_DISSES.put(entry.getKey(), parseDissList(obj.getAsJsonArray("disses")));
                     }
                 }
+            }
+
+            if (root.has("baby_specific")) {
+                JsonObject babySpec = root.getAsJsonObject("baby_specific");
+                for (Map.Entry<String, JsonElement> entry : babySpec.entrySet()) {
+                    JsonObject obj = entry.getValue().getAsJsonObject();
+                    if (obj.has("nickname")) {
+                        BABY_NICKNAMES.put(entry.getKey(), obj.get("nickname").getAsString());
+                    }
+                    if (obj.has("disses")) {
+                        BABY_DISSES.put(entry.getKey(), parseDissList(obj.getAsJsonArray("disses")));
+                    }
+                }
+            }
+
+            if (root.has("baby_general")) {
+                BABY_GENERAL_DISSES.addAll(parseDissList(root.getAsJsonArray("baby_general")));
             }
 
             JsonObject tiers = root.getAsJsonObject("tiers");
@@ -161,7 +182,6 @@ public class BazarDictionary {
                 default -> 2;
             };
         }
-        // In Duo mode, always give at least 2 rounds so both teammates get a turn!
         return isDuo ? Math.max(2, base) : base;
     }
 
@@ -205,13 +225,40 @@ public class BazarDictionary {
             List<List<String>> pool = bp.disses().isEmpty()
                     ? List.of(List.of("Поясни за свой визит на мою точку, фраер!"))
                     : bp.disses();
-            int idx = pickNonRepeatingIndex(bossTag, pool.size());
-            List<String> chosenDiss = new ArrayList<>(pool.get(idx));
+            List<String> chosenDiss = pickNonRepeatingDiss(bossTag, pool);
 
             List<String> wordPool = new ArrayList<>(bp.words());
             Collections.shuffle(wordPool, RANDOM);
             List<String> chosenWords = new ArrayList<>(wordPool.subList(0, Math.min(4, wordPool.size())));
             return new PromptBundle(tier, maxRounds, bp.badge(), bossTag, bp.nickname(), chosenDiss, chosenWords, bossTag);
+        }
+
+        // Dedicated Baby Mob handling ("Шпана" / "Мелкий")
+        if (entity.isBaby()) {
+            String babyNick;
+            if (entity.hasCustomName() && entity.getCustomName() != null) {
+                babyNick = entity.getCustomName().getString();
+            } else if (BABY_NICKNAMES.containsKey(pathKey)) {
+                babyNick = BABY_NICKNAMES.get(pathKey);
+            } else {
+                babyNick = "Мелкий (" + entity.getName().getString() + ")";
+            }
+
+            List<List<String>> babyPool = new ArrayList<>();
+            if (BABY_DISSES.containsKey(pathKey)) {
+                babyPool.addAll(BABY_DISSES.get(pathKey));
+            }
+            babyPool.addAll(BABY_GENERAL_DISSES);
+            if (babyPool.isEmpty()) {
+                babyPool.add(List.of("Дядя, ты чё такой здоровый, а базар не вывозишь?!", "Поясни мелочи, хули ты тут ходишь!"));
+            }
+
+            List<String> chosenDiss = pickNonRepeatingDiss("baby_" + pathKey, babyPool);
+            List<String> wordPool = new ArrayList<>(TIER_WORDS.getOrDefault(tier, List.of("поясни", "уважение", "базар", "шпана", "мелочь")));
+            Collections.shuffle(wordPool, RANDOM);
+            int wordCount = Math.min(wordPool.size(), 2 + tier);
+            List<String> chosenWords = new ArrayList<>(wordPool.subList(0, wordCount));
+            return new PromptBundle(tier, maxRounds, "ШПАНА", pathKey, babyNick, chosenDiss, chosenWords, null);
         }
 
         String nickname = entity.hasCustomName() && entity.getCustomName() != null
@@ -231,8 +278,7 @@ public class BazarDictionary {
             dissPool.add(List.of("Слышь, фраер, ты с какого биома сюда забрёл?", "Поясни за свой базар, пока не поздно!"));
         }
 
-        int chosenIdx = pickNonRepeatingIndex(pathKey, dissPool.size());
-        List<String> chosenDiss = new ArrayList<>(dissPool.get(chosenIdx));
+        List<String> chosenDiss = pickNonRepeatingDiss(pathKey, dissPool);
 
         List<String> wordPool = new ArrayList<>(TIER_WORDS.getOrDefault(tier, List.of("поясни", "уважение", "базар")));
         if (mobWinsCount > 0 && tier < 4 && TIER_WORDS.containsKey(tier + 1)) {
@@ -245,24 +291,51 @@ public class BazarDictionary {
         return new PromptBundle(tier, maxRounds, tierBadge, pathKey, nickname, chosenDiss, chosenWords, null);
     }
 
-    private static int pickNonRepeatingIndex(String key, int poolSize) {
-        if (poolSize <= 1) return 0;
-        Deque<Integer> recent = RECENT_DISS_HISTORY.computeIfAbsent(key, k -> new ArrayDeque<>());
-        List<Integer> candidates = new ArrayList<>();
-        for (int i = 0; i < poolSize; i++) {
-            if (!recent.contains(i)) {
-                candidates.add(i);
+    private static List<String> pickNonRepeatingDiss(String key, List<List<String>> pool) {
+        if (pool.isEmpty()) {
+            return List.of("Поясни за базар!");
+        }
+        if (pool.size() == 1) {
+            return new ArrayList<>(pool.get(0));
+        }
+
+        Deque<String> recentForKey = RECENT_DISS_SIGNATURES.computeIfAbsent(key, k -> new ArrayDeque<>());
+        List<List<String>> candidates = new ArrayList<>();
+
+        synchronized (GLOBAL_RECENT_SIGNATURES) {
+            for (List<String> diss : pool) {
+                String sig = diss.get(0);
+                if (!recentForKey.contains(sig) && !GLOBAL_RECENT_SIGNATURES.contains(sig)) {
+                    candidates.add(diss);
+                }
             }
+            if (candidates.isEmpty()) {
+                for (List<String> diss : pool) {
+                    String sig = diss.get(0);
+                    if (!recentForKey.contains(sig)) {
+                        candidates.add(diss);
+                    }
+                }
+            }
+            if (candidates.isEmpty()) {
+                recentForKey.clear();
+                candidates.addAll(pool);
+            }
+
+            List<String> picked = candidates.get(RANDOM.nextInt(candidates.size()));
+            String pickedSig = picked.get(0);
+
+            recentForKey.addLast(pickedSig);
+            while (recentForKey.size() >= Math.max(1, pool.size() - 1)) {
+                recentForKey.removeFirst();
+            }
+
+            GLOBAL_RECENT_SIGNATURES.addLast(pickedSig);
+            while (GLOBAL_RECENT_SIGNATURES.size() > 14) {
+                GLOBAL_RECENT_SIGNATURES.removeFirst();
+            }
+
+            return new ArrayList<>(picked);
         }
-        if (candidates.isEmpty()) {
-            recent.clear();
-            for (int i = 0; i < poolSize; i++) candidates.add(i);
-        }
-        int picked = candidates.get(RANDOM.nextInt(candidates.size()));
-        recent.addLast(picked);
-        while (recent.size() >= Math.max(1, poolSize - 1)) {
-            recent.removeFirst();
-        }
-        return picked;
     }
 }

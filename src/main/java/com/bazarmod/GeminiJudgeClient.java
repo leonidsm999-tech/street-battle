@@ -298,9 +298,18 @@ public class GeminiJudgeClient {
                 ? "Игрок ответил текстом в чат: «" + chatTextOrNull + "»."
                 : "Прослушай прикреплённую аудиозапись голоса игрока.";
 
+        boolean isBabyMob = mobName != null && (mobName.contains("Шкет") || mobName.contains("Малой") || mobName.contains("Мелкий")
+                || mobName.contains("Шнырь") || mobName.contains("Телёнок") || mobName.contains("Поросёнок")
+                || mobName.contains("Ягнёнок") || mobName.contains("Цыплёнок") || mobName.contains("Щенок")
+                || mobName.contains("Котёнок") || mobName.contains("Жеребёнок") || mobName.contains("Кабанчик") || mobName.contains("Карась"));
+        String babyPersonaNote = isBabyMob
+                ? "ВАЖНО: Оппонент игрока — МОБ-РЕБЁНОК (дворовая шпана, мелкий шкет), поэтому его ответки (`next_mob_diss` и `mob_reaction`) должны звучать как борзый, дерзкий мелкий пацан со двора (обращается к игроку «дядя», «верзила», «переросток», угрожает позвать старшего брата или рассказать мамке).\n"
+                : "";
+
         String prompt = String.format(
                 "Ты — жёсткий, харизматичный «Смотрящий» (судья дворовых и блатных разборок) в мире Minecraft, а также сценарист живых ответов моба.\n" +
                 "Стрелка против моба: %s. Сейчас идёт РАУНД %d из %d.\n" +
+                babyPersonaNote +
                 "%s\n" +
                 "%s\n" +
                 "%s\n" +

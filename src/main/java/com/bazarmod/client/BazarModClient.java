@@ -373,38 +373,111 @@ public class BazarModClient implements ClientModInitializer {
 
 
     // =========================================================================
-    // NOKIA 3310 RETRO LCD THEME PALETTE & HELPERS
+    // NOKIA 3310 AUTHENTIC RETRO LCD THEME PALETTE & HELPERS
     // =========================================================================
-    private static final int NOKIA_BEZEL_DARK   = 0xFF222630;
-    private static final int NOKIA_BEZEL_RIM    = 0xFF8B95A5;
-    private static final int NOKIA_INNER_FRAME  = 0xFF14181E;
-    private static final int NOKIA_LCD_BG       = 0xEB9BBC0F;
+    private static final int NOKIA_CASING_DARK  = 0xFF1E2430;
+    private static final int NOKIA_CASING_EDGE  = 0xFF526075;
+    private static final int NOKIA_SILVER_PLATE = 0xFFA7B3C2;
+    private static final int NOKIA_SILVER_SHINE = 0xFFD0DAE6;
+    private static final int NOKIA_INNER_BEVEL  = 0xFF14181F;
+    private static final int NOKIA_LCD_BG       = 0xEE9BBC0F;
     private static final int NOKIA_LCD_SOLID    = 0xFF9BBC0F;
     private static final int NOKIA_LCD_ALT      = 0xFF8BAC0F;
+    private static final int NOKIA_LCD_GRID     = 0x22306230;
     private static final int NOKIA_INK          = 0xFF0F380F;
     private static final int NOKIA_INK_MID      = 0xFF306230;
 
-    private static void drawNokiaFrame(DrawContext ctx, int x, int y, int w, int h, int lcdBgColor, int outerAccentColor) {
-        // Outer metallic/accent border + dark slate phone casing
-        ctx.fill(x - 3, y - 3, x + w + 3, y + h + 3, NOKIA_BEZEL_DARK);
-        ctx.drawBorder(x - 3, y - 3, w + 6, h + 6, outerAccentColor);
-        ctx.drawBorder(x - 1, y - 1, w + 2, h + 2, NOKIA_INNER_FRAME);
-        // Monochrome green-yellow LCD screen
+    private static String getLiveClock() {
+        return java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+    }
+
+    private static void drawLcdMatrixGrid(DrawContext ctx, int x, int y, int w, int h) {
+        // Subtle retro pixel-grid lines inside the green LCD screen
+        for (int gy = y + 3; gy < y + h - 1; gy += 3) {
+            ctx.fill(x + 1, gy, x + w - 1, gy + 1, NOKIA_LCD_GRID);
+        }
+    }
+
+    private static void drawNokiaCompactFrame(DrawContext ctx, int x, int y, int w, int h, int lcdBgColor, int accentTrimColor) {
+        // Outer dark blue-slate casing with stepped pixel-rounded corners
+        ctx.fill(x - 3, y - 4, x + w + 3, y + h + 4, NOKIA_CASING_DARK);
+        ctx.fill(x - 5, y - 2, x + w + 5, y + h + 2, NOKIA_CASING_DARK);
+        ctx.drawBorder(x - 4, y - 3, w + 8, h + 6, accentTrimColor);
+
+        // Iconic silver Nokia 3310 inner faceplate frame around the screen
+        ctx.fill(x - 2, y - 2, x + w + 2, y + h + 2, NOKIA_SILVER_PLATE);
+        ctx.fill(x - 2, y - 2, x + w + 2, y - 1, NOKIA_SILVER_SHINE);
+        ctx.drawBorder(x - 1, y - 1, w + 2, h + 2, NOKIA_INNER_BEVEL);
+
+        // Monochrome green-yellow LCD screen + pixel scanlines
         ctx.fill(x, y, x + w, y + h, lcdBgColor);
+        drawLcdMatrixGrid(ctx, x, y, w, h);
+    }
+
+    private static void drawNokiaFullHandset(DrawContext ctx, TextRenderer tr, int x, int y, int w, int h, int lcdBgColor, int alphaSolid) {
+        int a24 = (alphaSolid << 24);
+        int casing = a24 | 0x1E2430;
+        int casingEdge = a24 | 0x5C6B80;
+        int silver = a24 | 0xA7B3C2;
+        int silverLight = a24 | 0xD5DFEB;
+        int innerBevel = a24 | 0x14181F;
+        int ink = a24 | 0x0F380F;
+
+        // Stepped rounded Nokia 3310 brick silhouette
+        ctx.fill(x - 6, y - 18, x + w + 6, y + h + 22, casing);
+        ctx.fill(x - 10, y - 14, x + w + 10, y + h + 18, casing);
+        ctx.fill(x - 12, y - 8, x + w + 12, y + h + 12, casing);
+        ctx.drawBorder(x - 10, y - 14, w + 20, h + 32, casingEdge);
+
+        // Top speaker grille slots
+        int cx = x + w / 2;
+        for (int s = -2; s <= 2; s++) {
+            ctx.fill(cx + s * 6 - 1, y - 11, cx + s * 6 + 1, y - 9, silverLight);
+        }
+
+        // Classic silver Nokia 3310 faceplate surrounding the LCD
+        ctx.fill(x - 4, y - 6, x + w + 4, y + h + 4, silver);
+        ctx.fill(x - 4, y - 6, x + w + 4, y - 5, silverLight);
+        ctx.drawBorder(x - 4, y - 6, w + 8, h + 10, innerBevel);
+
+        // "NOKIA" stamp above screen on the silver trim
+        String brand = "NOKIA";
+        ctx.drawText(tr, Text.literal(brand), cx - tr.getWidth(brand) / 2, y - 5, a24 | 0x1E2430, false);
+
+        // Green LCD Screen
+        ctx.fill(x, y + 3, x + w, y + h, lcdBgColor);
+        ctx.drawBorder(x, y + 3, w, h - 3, ink);
+        if (alphaSolid > 200) {
+            drawLcdMatrixGrid(ctx, x, y + 3, w, h - 3);
+        }
+
+        // Bottom Nokia 3310 Navi-Key & Call/Hangup buttons on lower casing
+        int keyY = y + h + 7;
+        // Left green call button
+        ctx.fill(x + 14, keyY + 1, x + 44, keyY + 8, a24 | 0x2E7D32);
+        ctx.drawBorder(x + 14, keyY + 1, 30, 7, silverLight);
+        // Center iconic wide silver/blue Navi-Key
+        ctx.fill(cx - 28, keyY, cx + 28, keyY + 9, silverLight);
+        ctx.drawBorder(cx - 28, keyY, 56, 9, a24 | 0x29B6F6);
+        ctx.fill(cx - 10, keyY + 4, cx + 10, keyY + 5, a24 | 0x1E2430);
+        // Right red end-call button
+        ctx.fill(x + w - 44, keyY + 1, x + w - 14, keyY + 8, a24 | 0xC62828);
+        ctx.drawBorder(x + w - 44, keyY + 1, 30, 7, silverLight);
     }
 
     private static void drawNokiaSignalBars(DrawContext ctx, int x, int y, int inkColor) {
-        // 4 ascending signal bars like Nokia 3310 top-left indicator
+        // Vertical antenna line + 4 ascending signal bars
+        ctx.fill(x, y + 1, x + 1, y + 8, inkColor);
+        ctx.fill(x - 1, y + 1, x + 2, y + 2, inkColor);
         for (int b = 0; b < 4; b++) {
             int barH = 2 + b * 2;
-            int bx = x + b * 3;
+            int bx = x + 3 + b * 3;
             int by = y + (8 - barH);
             ctx.fill(bx, by, bx + 2, by + barH, inkColor);
         }
     }
 
     private static void drawNokiaBatteryIcon(DrawContext ctx, int x, int y, int levelBars, int inkColor) {
-        // Classic Nokia battery icon on top-right
         ctx.drawBorder(x, y + 1, 13, 7, inkColor);
         ctx.fill(x + 13, y + 3, x + 15, y + 6, inkColor);
         for (int b = 0; b < Math.max(0, Math.min(4, levelBars)); b++) {
@@ -425,6 +498,13 @@ public class BazarModClient implements ClientModInitializer {
     private static void drawLcdCenteredOrdered(DrawContext ctx, TextRenderer tr, OrderedText text, int centerX, int y, int color) {
         int w = tr.getWidth(text);
         ctx.drawText(tr, text, centerX - w / 2, y, color, false);
+    }
+
+    private static void drawInvertedLcdTag(DrawContext ctx, TextRenderer tr, String text, int centerX, int y, int inkColor, int lcdColor) {
+        int w = tr.getWidth(text) + 8;
+        int h = 10;
+        ctx.fill(centerX - w / 2, y - 1, centerX + w / 2, y + h - 1, inkColor);
+        ctx.drawText(tr, Text.literal(text), centerX - tr.getWidth(text) / 2, y, lcdColor, false);
     }
 
     private static String stripFormattingCodes(String s) {
@@ -457,75 +537,72 @@ public class BazarModClient implements ClientModInitializer {
             double easeOut = 1.0 - Math.pow(1.0 - slideProg, 3.0);
             double fadeOut = t > 0.85 ? Math.max(0.0, 1.0 - (t - 0.85) / 0.15) : 1.0;
 
-            int alphaBg = (int) (0xEE * fadeOut);
+            int alphaBg = (int) (0xE8 * fadeOut);
             int alphaSolid = (int) (0xFF * fadeOut);
             if (alphaSolid <= 4) return;
 
             int leftEdge = (int) (-centerX * (1.0 - easeOut));
             int rightEdge = (int) (centerX + centerX * (1.0 - easeOut));
 
-            // Dual dark-slate Nokia phone halves slamming together
-            ctx.fill(leftEdge, 0, leftEdge + centerX, screenH, (alphaBg << 24) | 0x1A1E26);
-            ctx.fill(rightEdge, 0, rightEdge + centerX + 2, screenH, (alphaBg << 24) | 0x242024);
+            // Dual dark-slate curtain slam
+            ctx.fill(leftEdge, 0, leftEdge + centerX, screenH, (alphaBg << 24) | 0x161B24);
+            ctx.fill(rightEdge, 0, rightEdge + centerX + 2, screenH, (alphaBg << 24) | 0x1E222B);
 
-            // Retro LCD flash on impact
+            // Retro green LCD flash on impact
             if (t >= 0.22 && t <= 0.34) {
-                double flashAlpha = (1.0 - (t - 0.22) / 0.12) * 0.40;
+                double flashAlpha = (1.0 - (t - 0.22) / 0.12) * 0.38;
                 int fa = (int) (255 * flashAlpha);
                 ctx.fill(0, 0, screenW, screenH, (fa << 24) | 0x9BBC0F);
             }
 
-            // Central Nokia 3310 Wide Screen Frame
-            int phoneW = Math.min(screenW - 24, 410);
-            int phoneH = Math.min(screenH - 24, 186);
+            // Full Nokia 3310 Handset Frame
+            int phoneW = Math.min(screenW - 36, 412);
+            int phoneH = Math.min(screenH - 46, 182);
             int px = centerX - phoneW / 2;
-            int py = centerY - phoneH / 2;
+            int py = centerY - phoneH / 2 - 2;
 
-            int bezelColor = (alphaSolid << 24) | 0x222630;
-            int rimColor = (alphaSolid << 24) | 0x8B95A5;
             int lcdColor = (alphaSolid << 24) | 0x9BBC0F;
             int lcdAltColor = (alphaSolid << 24) | 0x8BAC0F;
             int inkColor = (alphaSolid << 24) | 0x0F380F;
             int midInkColor = (alphaSolid << 24) | 0x306230;
 
-            // Phone outer casing & speaker grille
-            ctx.fill(px - 8, py - 14, px + phoneW + 8, py + phoneH + 14, bezelColor);
-            ctx.drawBorder(px - 8, py - 14, phoneW + 16, phoneH + 28, rimColor);
-            // Earpiece dots
-            for (int d = -2; d <= 2; d++) {
-                ctx.fill(centerX + d * 6 - 1, py - 9, centerX + d * 6 + 1, py - 7, rimColor);
-            }
-            // LCD Screen
-            ctx.fill(px, py, px + phoneW, py + phoneH, lcdColor);
-            ctx.drawBorder(px, py, phoneW, phoneH, inkColor);
+            drawNokiaFullHandset(ctx, tr, px, py, phoneW, phoneH, lcdColor, alphaSolid);
 
-            // Nokia Top Status Bar (Signal + NOKIA + BAZAR-GSM + Battery)
-            drawNokiaSignalBars(ctx, px + 6, py + 4, inkColor);
-            drawLcdText(ctx, tr, "BAZAR-GSM", px + 21, py + 4, inkColor);
-            drawLcdCentered(ctx, tr, "NOKIA 3310", centerX, py + 4, inkColor);
-            drawNokiaBatteryIcon(ctx, px + phoneW - 21, py + 4, 4, inkColor);
-            ctx.fill(px + 4, py + 15, px + phoneW - 4, py + 16, inkColor);
+            // LCD Top Status Bar (Signal + BAZAR-GSM + Live Clock + Battery)
+            int lcdTop = py + 3;
+            drawNokiaSignalBars(ctx, px + 6, lcdTop + 2, inkColor);
+            drawLcdText(ctx, tr, "BAZAR-GSM", px + 23, lcdTop + 2, inkColor);
+            String clockStr = getLiveClock();
+            drawLcdText(ctx, tr, clockStr, px + phoneW - 22 - tr.getWidth(clockStr), lcdTop + 2, inkColor);
+            drawNokiaBatteryIcon(ctx, px + phoneW - 19, lcdTop + 2, 4, inkColor);
+            ctx.fill(px + 3, lcdTop + 12, px + phoneW - 3, lcdTop + 13, inkColor);
 
-            // Incoming Call Banner
-            drawLcdCentered(ctx, tr, "☎ ВХОДЯЩАЯ СТРЕЛКА  •  РАУНДОВ: " + maxRounds, centerX, py + 19, inkColor);
-            ctx.fill(px + 4, py + 29, px + phoneW - 4, py + 30, midInkColor);
+            // Incoming Call Header Banner
+            boolean ringBlink = ((now / 220L) % 2L) == 0L;
+            String ringBanner = (ringBlink ? "(( ☎ )) " : "   ☎    ") + "ВХОДЯЩАЯ СТРЕЛКА • РАУНДОВ: " + maxRounds;
+            drawLcdCentered(ctx, tr, ringBanner, centerX, lcdTop + 16, inkColor);
+            ctx.fill(px + 3, lcdTop + 26, px + phoneW - 3, lcdTop + 27, midInkColor);
 
-            // Left Fighter Card (Player) sliding with leftEdge offset
-            int slideOffsetLeft = (int) (-90 * (1.0 - easeOut));
-            int slideOffsetRight = (int) (90 * (1.0 - easeOut));
+            // Fighter Cards sliding in from left & right
+            int slideOffsetLeft = (int) (-85 * (1.0 - easeOut));
+            int slideOffsetRight = (int) (85 * (1.0 - easeOut));
 
-            int cardW = (phoneW - 56) / 2;
-            int cardH = phoneH - 64;
+            int cardW = (phoneW - 58) / 2;
+            int cardH = phoneH - 48;
             int leftCardX = px + 8 + slideOffsetLeft;
             int rightCardX = px + phoneW - 8 - cardW + slideOffsetRight;
-            int cardsY = py + 34;
+            int cardsY = lcdTop + 30;
 
-            // Player LCD Box
+            // --- LEFT FIGHTER (PLAYER) ---
             ctx.fill(leftCardX, cardsY, leftCardX + cardW, cardsY + cardH, lcdAltColor);
             ctx.drawBorder(leftCardX, cardsY, cardW, cardH, inkColor);
-            int pPortSize = Math.min(50, cardH - 36);
+            // Inverted dark LCD header bar on card
+            ctx.fill(leftCardX, cardsY, leftCardX + cardW, cardsY + 10, inkColor);
+            drawLcdCentered(ctx, tr, isDuo ? "1. ДУО-БРАТВА" : "1. ТЫ НА РАЙОНЕ", leftCardX + cardW / 2, cardsY + 1, lcdColor);
+
+            int pPortSize = Math.min(48, cardH - 38);
             int pPortX = leftCardX + (cardW - pPortSize) / 2;
-            int pPortY = cardsY + 5;
+            int pPortY = cardsY + 13;
             ctx.fill(pPortX, pPortY, pPortX + pPortSize, pPortY + pPortSize, lcdColor);
             ctx.drawBorder(pPortX - 1, pPortY - 1, pPortSize + 2, pPortSize + 2, inkColor);
             if (fadeOut > 0.5) {
@@ -537,16 +614,20 @@ public class BazarModClient implements ClientModInitializer {
             if (tr.getWidth(teamLabel) > cardW - 6) {
                 teamLabel = playerName + " [ДУО]";
             }
-            drawLcdCentered(ctx, tr, teamLabel, leftCardX + cardW / 2, pPortY + pPortSize + 5, inkColor);
-            String subTeam = isDuo ? "ДУО-ВПИСКА" : stripFormattingCodes(playerRank);
-            drawLcdCentered(ctx, tr, subTeam, leftCardX + cardW / 2, pPortY + pPortSize + 16, midInkColor);
+            drawLcdCentered(ctx, tr, teamLabel, leftCardX + cardW / 2, pPortY + pPortSize + 3, inkColor);
+            String subTeam = isDuo ? "ВПИСКА x2" : stripFormattingCodes(playerRank);
+            drawLcdCentered(ctx, tr, subTeam, leftCardX + cardW / 2, pPortY + pPortSize + 13, midInkColor);
 
-            // Right Fighter Card (Mob)
+            // --- RIGHT FIGHTER (MOB) ---
             ctx.fill(rightCardX, cardsY, rightCardX + cardW, cardsY + cardH, lcdAltColor);
             ctx.drawBorder(rightCardX, cardsY, cardW, cardH, inkColor);
-            int mPortSize = Math.min(50, cardH - 36);
+            // Inverted dark LCD header bar on card
+            ctx.fill(rightCardX, cardsY, rightCardX + cardW, cardsY + 10, inkColor);
+            drawLcdCentered(ctx, tr, "2. " + stripFormattingCodes(currentTierBadge), rightCardX + cardW / 2, cardsY + 1, lcdColor);
+
+            int mPortSize = Math.min(48, cardH - 38);
             int mPortX = rightCardX + (cardW - mPortSize) / 2;
-            int mPortY = cardsY + 5;
+            int mPortY = cardsY + 13;
             ctx.fill(mPortX, mPortY, mPortX + mPortSize, mPortY + mPortSize, lcdColor);
             ctx.drawBorder(mPortX - 1, mPortY - 1, mPortSize + 2, mPortSize + 2, inkColor);
             if (fadeOut > 0.5 && client.world != null && activeMobEntityId >= 0) {
@@ -560,22 +641,22 @@ public class BazarModClient implements ClientModInitializer {
             if (tr.getWidth(mobNickClean) > cardW - 6) {
                 mobNickClean = mobNickClean.substring(0, Math.max(6, Math.min(mobNickClean.length(), 16))) + "..";
             }
-            drawLcdCentered(ctx, tr, mobNickClean, rightCardX + cardW / 2, mPortY + mPortSize + 5, inkColor);
-            String vsCountLabel = "(" + Math.min(mobCurWins + 1, mobReqWins) + "/" + mobReqWins + ") " + stripFormattingCodes(currentTierBadge);
-            drawLcdCentered(ctx, tr, vsCountLabel, rightCardX + cardW / 2, mPortY + mPortSize + 16, midInkColor);
+            drawLcdCentered(ctx, tr, mobNickClean, rightCardX + cardW / 2, mPortY + mPortSize + 3, inkColor);
+            String vsCountLabel = "Доминация: " + Math.min(mobCurWins + 1, mobReqWins) + "/" + mobReqWins;
+            drawLcdCentered(ctx, tr, vsCountLabel, rightCardX + cardW / 2, mPortY + mPortSize + 13, midInkColor);
 
-            // Center Pixel VS Emblem + Nokia Connecting Blocks
+            // Center Pixel VS Emblem + Nokia Call Signal Blocks
             if (t >= 0.16) {
                 double vsProg = Math.min(1.0, (t - 0.16) / 0.16);
-                float vsScale = (float) (2.0 + 1.4 * Math.pow(1.0 - vsProg, 2.0));
-                int vsBoxW = 28;
-                int vsBoxH = 18;
-                ctx.fill(centerX - vsBoxW / 2, cardsY + cardH / 2 - 16, centerX + vsBoxW / 2, cardsY + cardH / 2 + 2, inkColor);
+                float vsScale = (float) (2.0 + 1.3 * Math.pow(1.0 - vsProg, 2.0));
+                int vsBoxW = 30;
+                ctx.fill(centerX - vsBoxW / 2, cardsY + cardH / 2 - 14, centerX + vsBoxW / 2, cardsY + cardH / 2 + 4, inkColor);
+                ctx.drawBorder(centerX - vsBoxW / 2 - 1, cardsY + cardH / 2 - 15, vsBoxW + 2, 20, midInkColor);
 
                 ctx.getMatrices().push();
                 ctx.getMatrices().scale(vsScale, vsScale, 1.0f);
                 int scaledCenterX = (int) (centerX / vsScale);
-                int scaledCenterY = (int) ((cardsY + cardH / 2 - 11) / vsScale);
+                int scaledCenterY = (int) ((cardsY + cardH / 2 - 9) / vsScale);
                 drawLcdCentered(ctx, tr, "VS", scaledCenterX, scaledCenterY, lcdColor);
                 ctx.getMatrices().pop();
 
@@ -585,7 +666,7 @@ public class BazarModClient implements ClientModInitializer {
                 int dotGap = 3;
                 int totalDotsW = 4 * dotSize + 3 * dotGap;
                 int dotsStartX = centerX - totalDotsW / 2;
-                int dotsY = cardsY + cardH / 2 + 8;
+                int dotsY = cardsY + cardH / 2 + 10;
                 for (int d = 0; d < 4; d++) {
                     int dx = dotsStartX + d * (dotSize + dotGap);
                     int c = (d <= activeDot) ? inkColor : midInkColor;
@@ -594,17 +675,17 @@ public class BazarModClient implements ClientModInitializer {
             }
 
             // Bottom Nokia Soft-Keys Bar
-            int softY = py + phoneH - 14;
-            ctx.fill(px + 4, softY - 2, px + phoneW - 4, softY - 1, inkColor);
-            drawLcdText(ctx, tr, "Опции", px + 8, softY + 1, inkColor);
-            drawLcdCentered(ctx, tr, "[ ОТВЕТИТЬ ]", centerX, softY + 1, inkColor);
+            int softY = py + phoneH - 12;
+            ctx.fill(px + 3, softY - 2, px + phoneW - 3, softY - 1, inkColor);
+            drawLcdText(ctx, tr, "Опции", px + 8, softY, inkColor);
+            drawLcdCentered(ctx, tr, "[ ОТВЕТИТЬ ]", centerX, softY, inkColor);
             String rightSoft = "Сброс";
-            drawLcdText(ctx, tr, rightSoft, px + phoneW - 8 - tr.getWidth(rightSoft), softY + 1, inkColor);
+            drawLcdText(ctx, tr, rightSoft, px + phoneW - 8 - tr.getWidth(rightSoft), softY, inkColor);
             return;
         }
 
         // =========================================================================
-        // 2 & 3. NOKIA 3310 IN-BATTLE HUD + SPECTATOR SIGNAL GAUGE
+        // 2 & 3. NOKIA 3310 IN-BATTLE HUD + SPECTATOR SIGNAL TOWER
         // =========================================================================
         if (phase == BattlePhase.MOB_ROUND || phase == BattlePhase.PLAYER_ROUND) {
             boolean isMobTurn = (phase == BattlePhase.MOB_ROUND);
@@ -613,7 +694,7 @@ public class BazarModClient implements ClientModInitializer {
             double progressRatio = Math.max(0.0, Math.min(1.0, (double) (phaseEndMs - now) / totalPhaseMs));
 
             // --- TOP: NOKIA MINI-LCD STATUS DISPLAY ---
-            int topW = Math.min(screenW - 76, 360);
+            int topW = Math.min(screenW - 84, 370);
             int topX = centerX - topW / 2;
 
             boolean hasRule = !currentRuleTitle.isEmpty();
@@ -621,10 +702,10 @@ public class BazarModClient implements ClientModInitializer {
             boolean hasJudgeNote = !interRoundJudgeNote.isEmpty();
             boolean hasNudge = !nudgeBannerText.isEmpty() && now < nudgeBannerExpireMs;
             int extraLines = (hasRule ? 1 : 0) + (hasState ? 1 : 0) + (hasJudgeNote ? 1 : 0) + (hasNudge ? 1 : 0);
-            int topH = 26 + extraLines * 10;
+            int topH = 26 + extraLines * 11;
 
-            int topAccent = isMobTurn ? 0xFFFF5252 : ("BLITZ".equals(currentRuleId) ? 0xFFFFD54F : NOKIA_BEZEL_RIM);
-            drawNokiaFrame(ctx, topX, 6, topW, topH, NOKIA_LCD_BG, topAccent);
+            int topAccent = isMobTurn ? 0xFFFF5252 : ("BLITZ".equals(currentRuleId) ? 0xFFFFD54F : NOKIA_SILVER_PLATE);
+            drawNokiaCompactFrame(ctx, topX, 6, topW, topH, NOKIA_LCD_BG, topAccent);
 
             // Top row: Signal bars | Round & Fighters | Timer & Battery
             drawNokiaSignalBars(ctx, topX + 5, 8, NOKIA_INK);
@@ -640,99 +721,112 @@ public class BazarModClient implements ClientModInitializer {
             int batBars = Math.max(1, (int) Math.ceil(progressRatio * 4.0));
             drawNokiaBatteryIcon(ctx, topX + topW - 19, 8, batBars, NOKIA_INK);
 
-            // Segmented LCD Timer Bar
+            // Segmented LCD Timer Bar (20 crisp pixel cells)
             int barX = topX + 6;
             int barY = 19;
             int barW = topW - 12;
             ctx.drawBorder(barX, barY, barW, 5, NOKIA_INK);
-            int fillW = (int) ((barW - 2) * progressRatio);
-            if (fillW > 0) {
-                ctx.fill(barX + 1, barY + 1, barX + 1 + fillW, barY + 4, NOKIA_INK);
+            int totalCells = 24;
+            int litCells = (int) Math.ceil(totalCells * progressRatio);
+            int cellW = Math.max(2, (barW - 4) / totalCells);
+            for (int c = 0; c < litCells; c++) {
+                int cx = barX + 2 + c * cellW;
+                if (cx + cellW - 1 <= barX + barW - 2) {
+                    ctx.fill(cx, barY + 1, cx + Math.max(1, cellW - 1), barY + 4, NOKIA_INK);
+                }
             }
 
             int nextTopY = 27;
             if (hasRule) {
-                drawLcdCentered(ctx, tr, stripFormattingCodes(currentRuleTitle), centerX, nextTopY, NOKIA_INK);
-                nextTopY += 10;
+                drawInvertedLcdTag(ctx, tr, stripFormattingCodes(currentRuleTitle), centerX, nextTopY, NOKIA_INK, NOKIA_LCD_SOLID);
+                nextTopY += 11;
             }
             if (hasState) {
                 drawLcdCentered(ctx, tr, stripFormattingCodes(playerStateLabel), centerX, nextTopY, NOKIA_INK_MID);
-                nextTopY += 10;
+                nextTopY += 11;
             }
             if (hasJudgeNote) {
                 String cleanNote = stripFormattingCodes(interRoundJudgeNote);
                 String shortNote = cleanNote.length() > 64 ? cleanNote.substring(0, 61) + "..." : cleanNote;
                 drawLcdCentered(ctx, tr, shortNote, centerX, nextTopY, NOKIA_INK);
-                nextTopY += 10;
+                nextTopY += 11;
             }
             if (hasNudge) {
                 drawLcdCentered(ctx, tr, stripFormattingCodes(nudgeBannerText), centerX, nextTopY, NOKIA_INK);
             }
 
-            // --- RIGHT SIDE: NOKIA SIGNAL / RESPECT METER ---
+            // --- RIGHT SIDE: NOKIA SIGNAL / RESPECT TOWER ---
             updateAndRenderSpectatorSupportGauge(ctx, tr, screenW, screenH, now, isMobTurn);
 
-            // --- BOTTOM: NOKIA SMS / VOICE RECORDER LCD ---
-            int botW = Math.min(screenW - 86, 390);
+            // --- BOTTOM: NOKIA SMS / T9 VOICE RECORDER LCD ---
+            int botW = Math.min(screenW - 92, 404);
             int botX = centerX - botW / 2;
 
             if (isMobTurn) {
                 double mobProg = Math.min(0.999, (double) (now - phaseStartMs) / totalPhaseMs);
                 int lineIdx = Math.min(currentMobDissLines.size() - 1, (int) (mobProg * currentMobDissLines.size()));
-                String currentLine = stripFormattingCodes(currentMobDissLines.get(lineIdx));
+                String cursor = ((now / 260L) % 2L == 0L) ? " █" : "";
+                String currentLine = "«" + stripFormattingCodes(currentMobDissLines.get(lineIdx)) + "»" + cursor;
 
-                List<OrderedText> subLines = tr.wrapLines(Text.literal("«" + currentLine + "»"), botW - 16);
-                int subCount = Math.min(2, Math.max(1, subLines.size()));
-                int botH = 34 + subCount * 11;
-                int botY = screenH - botH - 6;
+                List<OrderedText> subLines = tr.wrapLines(Text.literal(currentLine), botW - 16);
+                int subCount = Math.min(3, Math.max(1, subLines.size()));
+                int botH = 31 + subCount * 11;
+                int botY = screenH - botH - 7;
 
-                drawNokiaFrame(ctx, botX, botY, botW, botH, NOKIA_LCD_BG, 0xFFFF5252);
+                drawNokiaCompactFrame(ctx, botX, botY, botW, botH, NOKIA_LCD_BG, 0xFFFF5252);
 
-                String speakerTag = "✉ СМС: " + stripFormattingCodes(currentMobNickname) + " [" + (lineIdx + 1) + "/" + currentMobDissLines.size() + "]";
-                drawLcdText(ctx, tr, speakerTag, botX + 6, botY + 4, NOKIA_INK);
-                ctx.fill(botX + 4, botY + 14, botX + botW - 4, botY + 15, NOKIA_INK);
+                // Inverted dark LCD header strip for incoming SMS
+                ctx.fill(botX, botY, botX + botW, botY + 11, NOKIA_INK);
+                String speakerTag = "✉ СМС: " + stripFormattingCodes(currentMobNickname);
+                String pageTag = "[" + (lineIdx + 1) + "/" + currentMobDissLines.size() + "]";
+                drawLcdText(ctx, tr, speakerTag, botX + 5, botY + 2, NOKIA_LCD_SOLID);
+                drawLcdText(ctx, tr, pageTag, botX + botW - 5 - tr.getWidth(pageTag), botY + 2, NOKIA_LCD_SOLID);
 
-                int subY = botY + 18;
+                int subY = botY + 15;
                 for (int i = 0; i < subCount; i++) {
                     drawLcdCenteredOrdered(ctx, tr, subLines.get(i), centerX, subY, NOKIA_INK);
                     subY += 11;
                 }
 
-                // Bottom softkey line
-                int softY = botY + botH - 11;
-                ctx.fill(botX + 4, softY - 2, botX + botW - 4, softY - 1, NOKIA_INK_MID);
+                int softY = botY + botH - 10;
+                ctx.fill(botX + 3, softY - 2, botX + botW - 3, softY - 1, NOKIA_INK_MID);
                 drawLcdCentered(ctx, tr, "Слушай предъяву • Готовь ответ", centerX, softY, NOKIA_INK_MID);
             } else {
-                int botH = 54;
-                int botY = screenH - botH - 6;
-                drawNokiaFrame(ctx, botX, botY, botW, botH, NOKIA_LCD_BG, isMyTurn ? NOKIA_BEZEL_RIM : 0xFF69F0AE);
+                int botH = 56;
+                int botY = screenH - botH - 7;
+                drawNokiaCompactFrame(ctx, botX, botY, botW, botH, NOKIA_LCD_BG, isMyTurn ? NOKIA_SILVER_PLATE : 0xFF69F0AE);
 
+                // Top SMS quote strip
                 String lastMobLine = stripFormattingCodes(currentMobDissLines.get(currentMobDissLines.size() - 1));
                 String shortMobLine = lastMobLine.length() > 56 ? lastMobLine.substring(0, 53) + "..." : lastMobLine;
-                drawLcdCentered(ctx, tr, "Наезд: «" + shortMobLine + "»", centerX, botY + 4, NOKIA_INK_MID);
-                ctx.fill(botX + 4, botY + 14, botX + botW - 4, botY + 15, NOKIA_INK_MID);
+                drawLcdCentered(ctx, tr, "Наезд: «" + shortMobLine + "»", centerX, botY + 3, NOKIA_INK_MID);
+                ctx.fill(botX + 3, botY + 13, botX + botW - 3, botY + 14, NOKIA_INK_MID);
 
                 if ("FREESTYLE".equals(currentRuleId) || currentWords.isEmpty()) {
-                    drawLcdCentered(ctx, tr, "★ ФРИСТАЙЛ БЕЗ СЛОВ — ОТВЕЧАЙ ПО СМЫСЛУ ★", centerX, botY + 20, NOKIA_INK);
+                    drawInvertedLcdTag(ctx, tr, "★ ФРИСТАЙЛ БЕЗ СЛОВ — ОТВЕЧАЙ ПО СМЫСЛУ ★", centerX, botY + 19, NOKIA_INK, NOKIA_LCD_SOLID);
                 } else {
                     boolean isDrunk = "DRUNK".equals(playerStateTag);
-                    renderNokiaWordKeysRow(ctx, tr, centerX, botY + 17, botW - 12, currentWords, isDrunk, now);
+                    renderNokiaWordKeysRow(ctx, tr, centerX, botY + 16, botW - 10, currentWords, isDrunk, now);
                 }
 
                 if (isMyTurn) {
                     float level = MicrophoneRecorder.getCurrentLevel();
-                    int micLineW = botW - 24;
-                    int micX = centerX - micLineW / 2;
-                    int micY = botY + 35;
-                    ctx.drawBorder(micX, micY, micLineW, 5, NOKIA_INK);
-                    int activeW = (int) ((micLineW - 2) * level);
-                    if (activeW > 0) {
-                        ctx.fill(micX + 1, micY + 1, micX + 1 + activeW, micY + 4, NOKIA_INK);
+                    int eqBlocks = 18;
+                    int eqW = 8;
+                    int eqGap = 2;
+                    int totalEqW = eqBlocks * eqW + (eqBlocks - 1) * eqGap;
+                    int eqStartX = centerX - totalEqW / 2;
+                    int eqY = botY + 35;
+                    int litBlocks = Math.round(eqBlocks * Math.min(1.0f, level * 1.25f));
+                    for (int b = 0; b < eqBlocks; b++) {
+                        int bx = eqStartX + b * (eqW + eqGap);
+                        ctx.fill(bx, eqY, bx + eqW, eqY + 4, b < litBlocks ? NOKIA_INK : NOKIA_LCD_ALT);
+                        ctx.drawBorder(bx, eqY, eqW, 4, NOKIA_INK_MID);
                     }
 
                     String micPrompt = level > 0.08f
-                            ? "● ЗАПИСЬ ИДЁТ — ДАВИ!   [X] Перекур"
-                            : "● МИКРОФОН / ЧАТ [T]   [X] Перекур";
+                            ? "● ЗАПИСЬ ИДЁТ — ДАВИ!  |  [X] Перекур"
+                            : "● МИКРОФОН / ЧАТ [T]  |  [X] Перекур";
                     drawLcdCentered(ctx, tr, micPrompt, centerX, botY + 43, NOKIA_INK);
                 } else {
                     drawLcdCentered(ctx, tr, "ОЧЕРЕДЬ НАПАРНИКА (" + partnerName + ") — ПОДДЕРЖИ КЕНТА!", centerX, botY + 39, NOKIA_INK);
@@ -745,60 +839,62 @@ public class BazarModClient implements ClientModInitializer {
         // 4. NOKIA EVALUATING DIALOG
         // =========================================================================
         if (phase == BattlePhase.EVALUATING) {
-            int boxW = 290;
-            int boxH = 38;
+            int boxW = 296;
+            int boxH = 40;
             int bx = centerX - boxW / 2;
             int by = screenH - boxH - 12;
-            drawNokiaFrame(ctx, bx, by, boxW, boxH, NOKIA_LCD_BG, 0xFFFFD54F);
+            drawNokiaCompactFrame(ctx, bx, by, boxW, boxH, NOKIA_LCD_BG, 0xFFFFD54F);
 
-            drawLcdCentered(ctx, tr, "⌛ СМОТРЯЩИЙ СЧИТАЕТ БАЛЛЫ (" + currentRound + "/" + maxRounds + ")", centerX, by + 5, NOKIA_INK);
+            ctx.fill(bx, by, bx + boxW, by + 11, NOKIA_INK);
+            drawLcdCentered(ctx, tr, "⌛ СМОТРЯЩИЙ СЧИТАЕТ БАЛЛЫ (" + currentRound + "/" + maxRounds + ")", centerX, by + 2, NOKIA_LCD_SOLID);
 
-            // Animated 10-block Nokia progress bar
-            int blocks = 10;
+            int blocks = 12;
             int bW = 14;
             int gap = 3;
             int totalB = blocks * bW + (blocks - 1) * gap;
             int startBX = centerX - totalB / 2;
-            int animPos = (int) ((now / 180L) % blocks);
+            int animPos = (int) ((now / 150L) % blocks);
             for (int i = 0; i < blocks; i++) {
                 int xPos = startBX + i * (bW + gap);
-                boolean lit = (i == animPos || i == (animPos + 1) % blocks);
-                ctx.fill(xPos, by + 18, xPos + bW, by + 23, lit ? NOKIA_INK : NOKIA_INK_MID);
+                boolean lit = (i == animPos || i == (animPos + 1) % blocks || i == (animPos + 2) % blocks);
+                ctx.fill(xPos, by + 17, xPos + bW, by + 23, lit ? NOKIA_INK : NOKIA_LCD_ALT);
+                ctx.drawBorder(xPos, by + 17, bW, 6, NOKIA_INK_MID);
             }
-            drawLcdCentered(ctx, tr, "Обработка ответа и реакции моба...", centerX, by + 27, NOKIA_INK_MID);
+            drawLcdCentered(ctx, tr, "Анализ смысла и подготовка ответки...", centerX, by + 28, NOKIA_INK_MID);
             return;
         }
 
         // =========================================================================
-        // 5. NOKIA 3310 POST-BATTLE SMS REPORT CARD
+        // 5. NOKIA 3310 POST-BATTLE SMS REPORT HANDSET
         // =========================================================================
         if (phase == BattlePhase.VERDICT && lastVerdict != null) {
-            int boxW = Math.min(screenW - 24, 420);
+            int boxW = Math.min(screenW - 32, 420);
             int boxH = 168;
             int x1 = centerX - boxW / 2;
-            int y1 = centerY - boxH / 2;
+            int y1 = centerY - boxH / 2 - 2;
 
             boolean isDraw = !lastVerdict.win()
                     && lastVerdict.finalSupportGauge() >= 0.47f
                     && lastVerdict.finalSupportGauge() <= 0.53f;
             int borderColor = lastVerdict.win() ? 0xFF55FF55 : (isDraw ? 0xFFFFD700 : 0xFFFF5555);
 
-            drawNokiaFrame(ctx, x1, y1, boxW, boxH, NOKIA_LCD_SOLID, borderColor);
+            drawNokiaFullHandset(ctx, tr, x1, y1, boxW, boxH, NOKIA_LCD_SOLID, 0xFF);
+            ctx.drawBorder(x1, y1 + 3, boxW, boxH - 3, borderColor);
 
-            // Nokia top bar
-            drawNokiaSignalBars(ctx, x1 + 6, y1 + 4, NOKIA_INK);
+            int lcdTop = y1 + 3;
+            drawNokiaSignalBars(ctx, x1 + 6, lcdTop + 2, NOKIA_INK);
             String statusLabel = lastVerdict.win()
                     ? "ПОБЕДА В БАЗАРЕ"
                     : (isDraw ? "НИЧЬЯ • РОВНЫЙ БАЗАР" : "ТЕБЯ ПЕРЕБАЗАРИЛИ");
             String header = statusLabel + " | " + lastVerdict.score() + "/100 (+" + lastVerdict.xpGained() + " XP)";
-            drawLcdCentered(ctx, tr, header, centerX, y1 + 5, NOKIA_INK);
-            drawNokiaBatteryIcon(ctx, x1 + boxW - 20, y1 + 4, 4, NOKIA_INK);
-            ctx.fill(x1 + 4, y1 + 15, x1 + boxW - 4, y1 + 16, NOKIA_INK);
+            drawLcdCentered(ctx, tr, header, centerX, lcdTop + 2, NOKIA_INK);
+            drawNokiaBatteryIcon(ctx, x1 + boxW - 20, lcdTop + 2, 4, NOKIA_INK);
+            ctx.fill(x1 + 3, lcdTop + 12, x1 + boxW - 3, lcdTop + 13, NOKIA_INK);
 
             String progLine = "Ранг: " + stripFormattingCodes(lastVerdict.rankTitle())
                     + " | Против " + stripFormattingCodes(currentMobName) + ": " + lastVerdict.mobWinsAfter() + "/" + lastVerdict.mobWinsRequired()
                     + (lastVerdict.newlyDominated() ? " [БОИТСЯ!]" : "");
-            drawLcdCentered(ctx, tr, progLine, centerX, y1 + 19, NOKIA_INK);
+            drawLcdCentered(ctx, tr, progLine, centerX, lcdTop + 16, NOKIA_INK);
 
             Set<String> usedLower = new HashSet<>();
             for (String w : lastVerdict.usedWords()) {
@@ -809,32 +905,32 @@ public class BazarModClient implements ClientModInitializer {
                 boolean hit = usedLower.stream().anyMatch(u -> u.contains(pw.toLowerCase(Locale.ROOT)) || pw.toLowerCase(Locale.ROOT).contains(u));
                 wordStatus.append(hit ? "[+" + pw + "] " : "[-" + pw + "] ");
             }
-            drawLcdCentered(ctx, tr, wordStatus.toString().trim(), centerX, y1 + 31, NOKIA_INK_MID);
-            ctx.fill(x1 + 4, y1 + 42, x1 + boxW - 4, y1 + 43, NOKIA_INK_MID);
+            drawLcdCentered(ctx, tr, wordStatus.toString().trim(), centerX, lcdTop + 27, NOKIA_INK_MID);
+            ctx.fill(x1 + 3, lcdTop + 38, x1 + boxW - 3, lcdTop + 39, NOKIA_INK_MID);
 
-            int curY = y1 + 46;
-            List<OrderedText> punchLines = tr.wrapLines(Text.literal("Панч: " + stripFormattingCodes(lastVerdict.bestPunch())), boxW - 18);
+            int curY = lcdTop + 42;
+            List<OrderedText> punchLines = tr.wrapLines(Text.literal("Панч: " + stripFormattingCodes(lastVerdict.bestPunch())), boxW - 16);
             for (int i = 0; i < Math.min(2, punchLines.size()); i++) {
                 drawLcdCenteredOrdered(ctx, tr, punchLines.get(i), centerX, curY, NOKIA_INK);
                 curY += 11;
             }
             curY += 2;
 
-            List<OrderedText> judgeLines = tr.wrapLines(Text.literal("Смотрящий: " + stripFormattingCodes(lastVerdict.judgeComment())), boxW - 18);
+            List<OrderedText> judgeLines = tr.wrapLines(Text.literal("Смотрящий: " + stripFormattingCodes(lastVerdict.judgeComment())), boxW - 16);
             for (int i = 0; i < Math.min(3, judgeLines.size()); i++) {
                 drawLcdCenteredOrdered(ctx, tr, judgeLines.get(i), centerX, curY, NOKIA_INK);
                 curY += 11;
             }
             curY += 2;
 
-            List<OrderedText> mobLines = tr.wrapLines(Text.literal(stripFormattingCodes(currentMobNickname) + ": «" + stripFormattingCodes(lastVerdict.mobReaction()) + "»"), boxW - 18);
+            List<OrderedText> mobLines = tr.wrapLines(Text.literal(stripFormattingCodes(currentMobNickname) + ": «" + stripFormattingCodes(lastVerdict.mobReaction()) + "»"), boxW - 16);
             for (int i = 0; i < Math.min(2, mobLines.size()); i++) {
                 drawLcdCenteredOrdered(ctx, tr, mobLines.get(i), centerX, curY, NOKIA_INK_MID);
                 curY += 11;
             }
 
             int softY = y1 + boxH - 12;
-            ctx.fill(x1 + 4, softY - 2, x1 + boxW - 4, softY - 1, NOKIA_INK);
+            ctx.fill(x1 + 3, softY - 2, x1 + boxW - 3, softY - 1, NOKIA_INK);
             drawLcdCentered(ctx, tr, "[H] Открыть СМС-архив и расшифровку", centerX, softY, NOKIA_INK);
             return;
         }
@@ -843,9 +939,9 @@ public class BazarModClient implements ClientModInitializer {
         // 6. NOKIA INCOMING FRIEND INVITE SMS
         // =========================================================================
         if (pendingInviteId != null && now < inviteExpireMs) {
-            int boxW = Math.min(screenW - 24, 370);
+            int boxW = Math.min(screenW - 28, 376);
             int x1 = centerX - boxW / 2;
-            drawNokiaFrame(ctx, x1, 10, boxW, 22, NOKIA_LCD_BG, 0xFF55FFFF);
+            drawNokiaCompactFrame(ctx, x1, 10, boxW, 22, NOKIA_LCD_BG, 0xFF55FFFF);
             drawLcdCentered(ctx, tr, "✉ " + stripFormattingCodes(pendingInviteText), centerX, 17, NOKIA_INK);
         }
     }
@@ -866,15 +962,17 @@ public class BazarModClient implements ClientModInitializer {
         float wobble = (float) (Math.sin(sec * 5.2) * 0.045 + Math.sin(sec * 11.7) * 0.02);
         float displayedSupport = Math.max(0.05f, Math.min(0.95f, spectatorSupportBase + wobble));
 
-        int gaugeW = 14;
-        int gaugeH = Math.min(118, screenH - 120);
-        int gx = screenW - 30;
+        int gaugeW = 16;
+        int gaugeH = Math.min(116, screenH - 124);
+        int gx = screenW - 32;
         int gy = (screenH / 2) - (gaugeH / 2);
 
-        // Nokia signal tower frame
-        drawNokiaFrame(ctx, gx - 4, gy - 14, gaugeW + 8, gaugeH + 34, NOKIA_LCD_BG, NOKIA_BEZEL_RIM);
+        drawNokiaCompactFrame(ctx, gx - 4, gy - 16, gaugeW + 8, gaugeH + 37, NOKIA_LCD_BG, NOKIA_SILVER_PLATE);
 
-        drawLcdCentered(ctx, tr, "МОБ", gx + gaugeW / 2, gy - 11, NOKIA_INK_MID);
+        // Inverted dark label for MOB
+        ctx.fill(gx - 2, gy - 14, gx + gaugeW + 2, gy - 4, NOKIA_INK);
+        drawLcdCentered(ctx, tr, "МОБ", gx + gaugeW / 2, gy - 13, NOKIA_LCD_SOLID);
+
         ctx.drawBorder(gx - 1, gy - 1, gaugeW + 2, gaugeH + 2, NOKIA_INK);
 
         int playerHeight = (int) (gaugeH * displayedSupport);
@@ -887,7 +985,7 @@ public class BazarModClient implements ClientModInitializer {
             ctx.fill(gx, gy + mobHeight, gx + gaugeW, gy + gaugeH, NOKIA_INK);
         }
 
-        // Segmented LCD horizontal lines across the tower
+        // Segmented horizontal LCD signal ticks
         for (int sy = gy + 6; sy < gy + gaugeH; sy += 6) {
             ctx.fill(gx, sy, gx + gaugeW, sy + 1, NOKIA_LCD_SOLID);
         }
@@ -900,8 +998,9 @@ public class BazarModClient implements ClientModInitializer {
         ctx.fill(gx - 3, needleY - 1, gx + gaugeW + 3, needleY + 2, NOKIA_INK);
 
         int playerPct = Math.round(displayedSupport * 100.0f);
-        drawLcdCentered(ctx, tr, playerPct + "%", gx + gaugeW / 2, gy + gaugeH + 4, NOKIA_INK);
-        drawLcdCentered(ctx, tr, isDuo ? "ДУО" : "ТЫ", gx + gaugeW / 2, gy + gaugeH + 12, NOKIA_INK_MID);
+        drawLcdCentered(ctx, tr, playerPct + "%", gx + gaugeW / 2, gy + gaugeH + 3, NOKIA_INK);
+        ctx.fill(gx - 2, gy + gaugeH + 12, gx + gaugeW + 2, gy + gaugeH + 20, NOKIA_INK);
+        drawLcdCentered(ctx, tr, isDuo ? "ДУО" : "ТЫ", gx + gaugeW / 2, gy + gaugeH + 12, NOKIA_LCD_SOLID);
     }
 
     private static void renderNokiaWordKeysRow(DrawContext ctx, TextRenderer tr, int centerX, int y, int maxRowWidth, List<String> words, boolean isDrunk, long nowMs) {
@@ -909,7 +1008,7 @@ public class BazarModClient implements ClientModInitializer {
 
         int padX = 5;
         int gap = 4;
-        int pillH = 14;
+        int pillH = 15;
 
         int totalW = 0;
         for (int i = 0; i < words.size(); i++) {
@@ -942,11 +1041,12 @@ public class BazarModClient implements ClientModInitializer {
             int px = curX + offsetX;
             int py = y + offsetY;
 
-            // Nokia keypad button look
+            // Beveled Nokia T9 physical key look
             ctx.fill(px, py, px + pillW, py + pillH, NOKIA_LCD_ALT);
+            ctx.fill(px + 1, py + 1, px + pillW - 1, py + 2, NOKIA_LCD_SOLID);
             ctx.drawBorder(px, py, pillW, pillH, NOKIA_INK);
-            ctx.fill(px + 1, py + pillH - 1, px + pillW, py + pillH, NOKIA_INK);
-            ctx.drawText(tr, Text.literal(label), px + padX, py + 3, NOKIA_INK, false);
+            ctx.fill(px + 1, py + pillH, px + pillW + 1, py + pillH + 1, NOKIA_INK);
+            ctx.drawText(tr, Text.literal(label), px + padX, py + 4, NOKIA_INK, false);
 
             curX += pillW + gap;
         }

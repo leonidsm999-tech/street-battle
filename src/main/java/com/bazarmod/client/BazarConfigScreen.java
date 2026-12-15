@@ -195,15 +195,16 @@ public class BazarConfigScreen extends Screen {
         int centerX = this.width / 2;
         int leftX = centerX - 120;
 
-        // Nokia 3310 phone casing & green LCD backdrop
-        context.fill(leftX - 14, 4, leftX + 254, 212, 0xFF222630);
-        context.drawBorder(leftX - 14, 4, 268, 208, 0xFF8B95A5);
-        context.fill(leftX - 8, 18, leftX + 248, 205, 0xE69BBC0F);
-        context.drawBorder(leftX - 8, 18, 256, 187, 0xFF0F380F);
+        // Nokia 3310 outer casing + silver faceplate + green LCD screen
+        context.fill(leftX - 16, 4, leftX + 256, 214, 0xFF1E2430);
+        context.drawBorder(leftX - 16, 4, 272, 210, 0xFF5C6B80);
+        context.fill(leftX - 11, 17, leftX + 251, 209, 0xFFA7B3C2);
+        context.fill(leftX - 8, 19, leftX + 248, 206, 0xEB9BBC0F);
+        context.drawBorder(leftX - 8, 19, 256, 187, 0xFF0F380F);
 
         super.render(context, mouseX, mouseY, delta);
 
-        int y = 22;
+        int y = 23;
         int rowStep = 31;
 
         context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("NOKIA 3310  •  НАСТРОЙКИ СТРЕЛКИ"), centerX, 7, 0xFF9BBC0F);

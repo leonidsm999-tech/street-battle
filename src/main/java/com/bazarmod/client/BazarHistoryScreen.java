@@ -6,18 +6,21 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
 
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 public class BazarHistoryScreen extends Screen {
-    private static final int NOKIA_BEZEL_DARK  = 0xFF222630;
-    private static final int NOKIA_BEZEL_RIM   = 0xFF8B95A5;
-    private static final int NOKIA_LCD_BG      = 0xF29BBC0F;
-    private static final int NOKIA_LCD_ALT     = 0xFF8BAC0F;
-    private static final int NOKIA_INK         = 0xFF0F380F;
-    private static final int NOKIA_INK_MID     = 0xFF306230;
+    private static final int NOKIA_CASING_DARK  = 0xFF1E2430;
+    private static final int NOKIA_CASING_EDGE  = 0xFF5C6B80;
+    private static final int NOKIA_SILVER_PLATE = 0xFFA7B3C2;
+    private static final int NOKIA_LCD_BG       = 0xF29BBC0F;
+    private static final int NOKIA_LCD_ALT      = 0xFF8BAC0F;
+    private static final int NOKIA_INK          = 0xFF0F380F;
+    private static final int NOKIA_INK_MID      = 0xFF306230;
 
     private final Screen parent;
     private int selectedIndex = 0;
@@ -38,17 +41,17 @@ public class BazarHistoryScreen extends Screen {
             if (this.client != null) {
                 this.client.setScreen(new BazarConfigScreen(this));
             }
-        }).dimensions(18, bottomY, 118, 20).build());
+        }).dimensions(20, bottomY, 118, 20).build());
 
         this.addDrawableChild(ButtonWidget.builder(Text.literal("🗑 Очистить СМС"), btn -> {
             BattleHistoryManager.clearHistory();
             selectedIndex = 0;
             listScrollOffset = 0;
             detailScrollOffset = 0;
-        }).dimensions(142, bottomY, 122, 20).build());
+        }).dimensions(144, bottomY, 122, 20).build());
 
         this.addDrawableChild(ButtonWidget.builder(Text.literal("Назад"), btn -> close())
-                .dimensions(this.width - 98, bottomY, 80, 20)
+                .dimensions(this.width - 100, bottomY, 80, 20)
                 .build());
     }
 
@@ -58,10 +61,10 @@ public class BazarHistoryScreen extends Screen {
             return true;
         }
         List<BattleHistoryManager.BattleRecord> records = BattleHistoryManager.getRecords();
-        int leftPanelX = 18;
+        int leftPanelX = 20;
         int leftPanelW = Math.min(185, this.width / 3);
-        int topY = 32;
-        int panelH = this.height - 68;
+        int topY = 34;
+        int panelH = this.height - 70;
 
         if (mouseX >= leftPanelX && mouseX <= leftPanelX + leftPanelW && mouseY >= topY && mouseY <= topY + panelH) {
             int rowH = 30;
@@ -82,7 +85,7 @@ public class BazarHistoryScreen extends Screen {
         int leftPanelW = Math.min(185, this.width / 3);
         int delta = verticalAmount > 0 ? -1 : 1;
 
-        if (mouseX <= 18 + leftPanelW) {
+        if (mouseX <= 20 + leftPanelW) {
             int maxScroll = Math.max(0, records.size() - 6);
             listScrollOffset = Math.max(0, Math.min(maxScroll, listScrollOffset + delta));
         } else {
@@ -97,24 +100,28 @@ public class BazarHistoryScreen extends Screen {
 
     @Override
     public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
-        super.render(ctx, mouseX, mouseY, delta);
-
         int centerX = this.width / 2;
 
-        // Outer Nokia phone casing
-        ctx.fill(10, 6, this.width - 10, this.height - 4, NOKIA_BEZEL_DARK);
-        ctx.drawBorder(10, 6, this.width - 20, this.height - 10, NOKIA_BEZEL_RIM);
+        // Outer Nokia phone casing + silver faceplate
+        ctx.fill(10, 5, this.width - 10, this.height - 4, NOKIA_CASING_DARK);
+        ctx.drawBorder(10, 5, this.width - 20, this.height - 9, NOKIA_CASING_EDGE);
+        ctx.fill(15, 22, this.width - 15, this.height - 32, NOKIA_SILVER_PLATE);
 
+        super.render(ctx, mouseX, mouseY, delta);
+
+        String clock = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+        ctx.drawText(this.textRenderer, Text.literal("BAZAR-GSM"), 20, 10, 0xFF9BBC0F, false);
         ctx.drawCenteredTextWithShadow(this.textRenderer,
                 Text.literal("NOKIA 3310  •  ЖУРНАЛ СТРЕЛОК И СМС-АРХИВ"),
-                centerX, 13, 0xFF9BBC0F);
+                centerX, 10, 0xFF9BBC0F);
+        ctx.drawText(this.textRenderer, Text.literal(clock), this.width - 20 - this.textRenderer.getWidth(clock), 10, 0xFF9BBC0F, false);
 
         List<BattleHistoryManager.BattleRecord> records = BattleHistoryManager.getRecords();
 
-        int leftX = 18;
+        int leftX = 20;
         int leftW = Math.min(185, this.width / 3);
-        int topY = 32;
-        int panelH = this.height - 68;
+        int topY = 34;
+        int panelH = this.height - 70;
 
         // Left LCD Panel: Call Log
         ctx.fill(leftX, topY, leftX + leftW, topY + panelH, NOKIA_LCD_BG);
@@ -122,7 +129,7 @@ public class BazarHistoryScreen extends Screen {
 
         // Right LCD Panel: SMS Breakdown
         int rightX = leftX + leftW + 8;
-        int rightW = this.width - rightX - 18;
+        int rightW = this.width - rightX - 20;
         ctx.fill(rightX, topY, rightX + rightW, topY + panelH, NOKIA_LCD_BG);
         ctx.drawBorder(rightX, topY, rightW, panelH, NOKIA_INK);
 
