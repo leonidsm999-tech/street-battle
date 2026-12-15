@@ -37,6 +37,7 @@ public class BattleMusicSoundInstance extends MovingSoundInstance {
     };
 
     private static BattleMusicSoundInstance previewInstance = null;
+    private static BattleMusicSoundInstance incomingCallRingtoneInstance = null;
 
     private final String ringtoneId;
     private final boolean isChiptune;
@@ -108,6 +109,23 @@ public class BattleMusicSoundInstance extends MovingSoundInstance {
                 client.getSoundManager().stop(previewInstance);
             }
             previewInstance = null;
+        }
+    }
+
+    public static void playIncomingCallRingtone(MinecraftClient client) {
+        stopIncomingCallRingtone(client);
+        if (client == null || client.getSoundManager() == null) return;
+        incomingCallRingtoneInstance = new BattleMusicSoundInstance("nokia_tune", 70); // ~3.5 sec classic Nokia ringtone
+        client.getSoundManager().play(incomingCallRingtoneInstance);
+    }
+
+    public static void stopIncomingCallRingtone(MinecraftClient client) {
+        if (incomingCallRingtoneInstance != null) {
+            incomingCallRingtoneInstance.stopMusic();
+            if (client != null && client.getSoundManager() != null) {
+                client.getSoundManager().stop(incomingCallRingtoneInstance);
+            }
+            incomingCallRingtoneInstance = null;
         }
     }
 

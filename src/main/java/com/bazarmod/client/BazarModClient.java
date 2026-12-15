@@ -193,6 +193,7 @@ public class BazarModClient implements ClientModInitializer {
                 if (incomingCallActive) {
                     incomingCallActive = false;
                     incomingCallPendingForTurn = false;
+                    BattleMusicSoundInstance.stopIncomingCallRingtone(client);
                     nudgeBannerText = "📵 Вызов от «" + incomingCallCaller + "» сброшен вовремя!";
                     nudgeBannerExpireMs = System.currentTimeMillis() + 2500L;
                     client.getSoundManager().play(net.minecraft.client.sound.PositionedSoundInstance.master(
@@ -204,20 +205,21 @@ public class BazarModClient implements ClientModInitializer {
                 startPlayerRoundPhase(client);
             }
 
-            // Trigger pending incoming call 1.5s after player's speaking turn starts
+            // Trigger pending incoming call 1.5s after player's speaking turn starts + play Nokia 3310 ringtone!
             if (phase == BattlePhase.PLAYER_ROUND && isMyTurn && incomingCallPendingForTurn && (now - phaseStartMs) >= 1500L) {
                 incomingCallPendingForTurn = false;
                 incomingCallActive = true;
                 incomingCallDeadlineMs = now + 3200L;
-                client.getSoundManager().play(net.minecraft.client.sound.PositionedSoundInstance.master(
-                        net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_BELL.value(), 1.5f, 0.9f));
+                BattleMusicSoundInstance.playIncomingCallRingtone(client);
             }
 
             if (incomingCallActive) {
                 if (phase != BattlePhase.PLAYER_ROUND) {
                     incomingCallActive = false;
+                    BattleMusicSoundInstance.stopIncomingCallRingtone(client);
                 } else if (now >= incomingCallDeadlineMs) {
                     incomingCallActive = false;
+                    BattleMusicSoundInstance.stopIncomingCallRingtone(client);
                     if (activeShowdownId != null) {
                         ClientPlayNetworking.send(new BazarNetworking.CallMissedPayload(activeShowdownId, incomingCallCaller));
                     }
@@ -450,6 +452,7 @@ public class BazarModClient implements ClientModInitializer {
     }
 
     private static void stopBattleMusic(MinecraftClient client) {
+        BattleMusicSoundInstance.stopIncomingCallRingtone(client);
         if (activeMusic != null) {
             activeMusic.stopMusic();
             client.getSoundManager().stop(activeMusic);
