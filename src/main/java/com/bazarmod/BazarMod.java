@@ -176,8 +176,15 @@ public class BazarMod implements ModInitializer {
             this.currentRoundDurationSec = baseDurationSec + playerContext.extraDurationSec();
             this.createdTick = createdTick;
 
+            this.supportGauge = switch (bundle.tier()) {
+                case 1 -> 0.48f;
+                case 2 -> 0.45f;
+                case 3 -> 0.42f;
+                case 4 -> 0.38f;
+                default -> 0.46f;
+            };
             if ("SMOKER".equals(playerContext.stateTag())) {
-                this.supportGauge = 0.55f;
+                this.supportGauge = Math.min(0.54f, this.supportGauge + 0.05f);
             }
             if (target instanceof MobEntity mob) {
                 this.targetOriginalAiDisabled = mob.isAiDisabled();
@@ -825,12 +832,12 @@ public class BazarMod implements ModInitializer {
         }
 
         float diff = (verdict.score() - session.effectiveWinThreshold) / 100.0f;
-        float multiplier = "BLITZ".equals(session.currentRuleId) ? 1.1f : 0.72f;
-        float delta = Math.max(-0.35f, Math.min(0.35f, diff * multiplier));
+        float multiplier = "BLITZ".equals(session.currentRuleId) ? 1.05f : 0.68f;
+        float delta = Math.max(-0.32f, Math.min(0.30f, diff * multiplier));
         if (verdict.tabooViolated()) {
-            delta = Math.min(delta, -0.20f);
-        } else if (Math.abs(delta) < 0.06f) {
-            delta = verdict.score() >= session.effectiveWinThreshold ? 0.08f : -0.08f;
+            delta = Math.min(delta, -0.22f);
+        } else if (Math.abs(delta) < 0.05f) {
+            delta = verdict.score() >= session.effectiveWinThreshold ? 0.06f : -0.07f;
         }
         session.supportGauge = Math.max(0.02f, Math.min(0.98f, session.supportGauge + delta));
 
@@ -843,8 +850,8 @@ public class BazarMod implements ModInitializer {
                 verdict.score()
         ));
 
-        boolean knockoutWin = session.supportGauge >= 0.85f;
-        boolean knockoutLoss = session.supportGauge <= 0.15f;
+        boolean knockoutWin = session.supportGauge >= 0.90f;
+        boolean knockoutLoss = session.supportGauge <= 0.14f;
         boolean outOfRounds = session.currentRound >= session.maxRounds;
 
         if (!knockoutWin && !knockoutLoss && !outOfRounds) {
@@ -991,8 +998,8 @@ public class BazarMod implements ModInitializer {
         }
 
         int avgScore = Math.max(0, Math.min(100, session.totalScoreSum / Math.max(1, session.roundsCompleted)));
-        boolean isDraw = !knockoutWin && !knockoutLoss && session.supportGauge >= 0.47f && session.supportGauge <= 0.53f;
-        boolean finalWin = !isDraw && session.supportGauge >= 0.51f;
+        boolean isDraw = !knockoutWin && !knockoutLoss && session.supportGauge >= 0.48f && session.supportGauge <= 0.54f;
+        boolean finalWin = !isDraw && session.supportGauge >= 0.55f;
 
         GeminiJudgeClient.JudgeVerdict finalVerdict = new GeminiJudgeClient.JudgeVerdict(
                 finalWin,
@@ -1283,8 +1290,14 @@ public class BazarMod implements ModInitializer {
         BazarDictionary.PromptBundle bundle = BazarDictionary.generateFor(target, curWins, isDuo);
         int reqWins = bossTag != null ? 1 : BazarProgressionManager.getRequiredWinsForTier(bundle.tier());
 
-        int baseThreshold = bossTag != null ? Math.max(cfg.minWinScore, 55) : cfg.minWinScore;
-        int effectiveThreshold = Math.max(25, Math.min(85, baseThreshold + (curWins * 4) + pCtx.thresholdModifier()));
+        int tierDifficultyAdd = switch (bundle.tier()) {
+            case 2 -> 5;
+            case 3 -> 10;
+            case 4 -> 15;
+            default -> 0;
+        };
+        int baseThreshold = bossTag != null ? Math.max(cfg.minWinScore, 62) : cfg.minWinScore;
+        int effectiveThreshold = Math.max(35, Math.min(90, baseThreshold + tierDifficultyAdd + (curWins * 4) + pCtx.thresholdModifier()));
 
         ShowdownSession session = new ShowdownSession(
                 player.getUuid(),

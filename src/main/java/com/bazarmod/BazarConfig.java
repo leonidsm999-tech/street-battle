@@ -13,7 +13,7 @@ public class BazarConfig {
     public String proxyHost = "";
     public int proxyPort = 0;
     public int battleDurationSec = 15;
-    public int minWinScore = 50;
+    public int minWinScore = 58;
     public boolean mockMode = false;
     public String ringtoneId = "battle_theme";
 
@@ -52,7 +52,7 @@ public class BazarConfig {
                 cfg.proxyHost = props.getProperty("proxy_host", "").trim();
                 cfg.proxyPort = parseInt(props.getProperty("proxy_port", "0"), 0);
                 cfg.battleDurationSec = Math.max(5, Math.min(30, parseInt(props.getProperty("battle_duration_sec", "15"), 15)));
-                cfg.minWinScore = Math.max(1, Math.min(100, parseInt(props.getProperty("min_win_score", "50"), 50)));
+                cfg.minWinScore = Math.max(1, Math.min(100, parseInt(props.getProperty("min_win_score", "58"), 58)));
                 cfg.mockMode = Boolean.parseBoolean(props.getProperty("mock_mode", "false").trim());
                 cfg.ringtoneId = props.getProperty("ringtone_id", "battle_theme").trim();
                 if (cfg.ringtoneId.isEmpty()) cfg.ringtoneId = "battle_theme";
