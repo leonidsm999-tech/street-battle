@@ -28,6 +28,7 @@ public class BazarModClient implements ClientModInitializer {
     private static KeyBinding openConfigKey;
     private static KeyBinding openHistoryKey;
     private static KeyBinding switchRingtoneKey;
+    private static KeyBinding rejectCallKey;
     private static BattleMusicSoundInstance activeMusic;
 
     private enum BattlePhase {
@@ -84,6 +85,12 @@ public class BazarModClient implements ClientModInitializer {
 
     private static BazarNetworking.ShowdownResultPayload lastVerdict = null;
 
+    // Mid-battle incoming distracting call state ("Мама / Брательник звонит")
+    private static boolean incomingCallPendingForTurn = false;
+    private static String incomingCallCaller = "";
+    private static boolean incomingCallActive = false;
+    private static long incomingCallDeadlineMs = 0L;
+
     public static boolean isBattleHudActive() {
         return phase == BattlePhase.VS_INTRO
                 || phase == BattlePhase.MOB_ROUND
@@ -125,6 +132,13 @@ public class BazarModClient implements ClientModInitializer {
                 "key.bazarmod.switch_ringtone",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_M,
+                "category.bazarmod"
+        ));
+
+        rejectCallKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.bazarmod.reject_call",
+                InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_N,
                 "category.bazarmod"
         ));
 
@@ -175,8 +189,39 @@ public class BazarModClient implements ClientModInitializer {
                 startMobRoundPhase();
             }
 
+            while (rejectCallKey.wasPressed()) {
+                if (incomingCallActive) {
+                    incomingCallActive = false;
+                    incomingCallPendingForTurn = false;
+                    nudgeBannerText = "📵 Вызов от «" + incomingCallCaller + "» сброшен вовремя!";
+                    nudgeBannerExpireMs = System.currentTimeMillis() + 2500L;
+                    client.getSoundManager().play(net.minecraft.client.sound.PositionedSoundInstance.master(
+                            net.minecraft.sound.SoundEvents.UI_BUTTON_CLICK.value(), 1.2f, 0.8f));
+                }
+            }
+
             if (phase == BattlePhase.MOB_ROUND && now >= phaseEndMs && !micRecordingStarted) {
                 startPlayerRoundPhase(client);
+            }
+
+            // Trigger pending incoming call 1.5s after player's speaking turn starts
+            if (phase == BattlePhase.PLAYER_ROUND && isMyTurn && incomingCallPendingForTurn && (now - phaseStartMs) >= 1500L) {
+                incomingCallPendingForTurn = false;
+                incomingCallActive = true;
+                incomingCallDeadlineMs = now + 3200L;
+                client.getSoundManager().play(net.minecraft.client.sound.PositionedSoundInstance.master(
+                        net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_BELL.value(), 1.5f, 0.9f));
+            }
+
+            if (incomingCallActive) {
+                if (phase != BattlePhase.PLAYER_ROUND) {
+                    incomingCallActive = false;
+                } else if (now >= incomingCallDeadlineMs) {
+                    incomingCallActive = false;
+                    if (activeShowdownId != null) {
+                        ClientPlayNetworking.send(new BazarNetworking.CallMissedPayload(activeShowdownId, incomingCallCaller));
+                    }
+                }
             }
         });
 
@@ -234,6 +279,8 @@ public class BazarModClient implements ClientModInitializer {
                 playerXp = payload.playerXp();
 
                 lastVerdict = null;
+                incomingCallActive = false;
+                incomingCallPendingForTurn = false;
                 micRecordingStarted = false;
                 lastSupportTickMs = System.currentTimeMillis();
 
@@ -339,6 +386,16 @@ public class BazarModClient implements ClientModInitializer {
                     client.setScreen(new BazarHistoryScreen(client.currentScreen));
                 } else {
                     client.setScreen(new BazarConfigScreen(client.currentScreen));
+                }
+            });
+        });
+
+        ClientPlayNetworking.registerGlobalReceiver(BazarNetworking.IncomingCallPayload.ID, (payload, context) -> {
+            context.client().execute(() -> {
+                if (payload.showdownId().equals(activeShowdownId)) {
+                    incomingCallCaller = payload.callerName();
+                    incomingCallPendingForTurn = true;
+                    incomingCallActive = false;
                 }
             });
         });
@@ -788,6 +845,24 @@ public class BazarModClient implements ClientModInitializer {
             // --- RIGHT SIDE: NOKIA SIGNAL / RESPECT TOWER ---
             updateAndRenderSpectatorSupportGauge(ctx, tr, screenW, screenH, now, isMobTurn);
 
+            // --- CENTER ALERT: INCOMING CALL ON NOKIA ("Мама / Брательник звонит!") ---
+            if (incomingCallActive) {
+                double secLeft = Math.max(0.0, (incomingCallDeadlineMs - now) / 1000.0);
+                boolean blink = ((now / 160L) % 2L) == 0L;
+                int callW = 248;
+                int callH = 44;
+                int cx = centerX - callW / 2;
+                int cy = centerY - 26;
+
+                drawNokiaCompactFrame(ctx, cx, cy, callW, callH, blink ? NOKIA_LCD_SOLID : NOKIA_INK, 0xFFFF5252);
+                int fg = blink ? NOKIA_INK : NOKIA_LCD_SOLID;
+                int subFg = blink ? NOKIA_INK_MID : NOKIA_LCD_ALT;
+
+                drawLcdCentered(ctx, tr, "(( ☎ )) ВХОДЯЩИЙ ВЫЗОВ: " + incomingCallCaller.toUpperCase(Locale.ROOT), centerX, cy + 5, fg);
+                drawLcdCentered(ctx, tr, String.format(Locale.US, "НАЖМИ [N] СБРОСИТЬ! (%.1fс)", secLeft), centerX, cy + 18, fg);
+                drawLcdCentered(ctx, tr, "Иначе звонок перебьёт микрофон (-10%)", centerX, cy + 30, subFg);
+            }
+
             // --- BOTTOM: NOKIA SMS / T9 VOICE RECORDER LCD ---
             int botW = Math.min(screenW - 92, 404);
             int botX = centerX - botW / 2;
@@ -795,10 +870,10 @@ public class BazarModClient implements ClientModInitializer {
             if (isMobTurn) {
                 double mobProg = Math.min(0.999, (double) (now - phaseStartMs) / totalPhaseMs);
                 int lineIdx = Math.min(currentMobDissLines.size() - 1, (int) (mobProg * currentMobDissLines.size()));
-                String cursor = ((now / 260L) % 2L == 0L) ? " █" : "";
-                String currentLine = "«" + stripFormattingCodes(currentMobDissLines.get(lineIdx)) + "»" + cursor;
+                // Wrap clean text without the blinking cursor so text position and line breaks never jump!
+                String currentLine = "«" + stripFormattingCodes(currentMobDissLines.get(lineIdx)) + "»";
 
-                List<OrderedText> subLines = tr.wrapLines(Text.literal(currentLine), botW - 16);
+                List<OrderedText> subLines = tr.wrapLines(Text.literal(currentLine), botW - 24);
                 int subCount = Math.min(3, Math.max(1, subLines.size()));
                 int botH = 31 + subCount * 11;
                 int botY = screenH - botH - 7;
@@ -813,9 +888,20 @@ public class BazarModClient implements ClientModInitializer {
                 drawLcdText(ctx, tr, pageTag, botX + botW - 5 - tr.getWidth(pageTag), botY + 2, NOKIA_LCD_SOLID);
 
                 int subY = botY + 15;
+                int lastLineY = subY;
+                int lastLineW = 0;
                 for (int i = 0; i < subCount; i++) {
-                    drawLcdCenteredOrdered(ctx, tr, subLines.get(i), centerX, subY, NOKIA_INK);
+                    OrderedText ot = subLines.get(i);
+                    drawLcdCenteredOrdered(ctx, tr, ot, centerX, subY, NOKIA_INK);
+                    lastLineY = subY;
+                    lastLineW = tr.getWidth(ot);
                     subY += 11;
+                }
+
+                // Draw blinking Nokia cursor block independently after the static text end
+                if ((now / 260L) % 2L == 0L) {
+                    int cursorX = Math.min(botX + botW - 9, centerX + lastLineW / 2 + 3);
+                    ctx.fill(cursorX, lastLineY, cursorX + 5, lastLineY + 8, NOKIA_INK);
                 }
 
                 int softY = botY + botH - 10;
